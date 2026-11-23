@@ -494,6 +494,7 @@ local function addLines(realTT, id, part, copyPrice)
   local best, options = ns:GetValue(id, true)
   -- (A stack's sell price is for the stack: one item's share of it.)
   best, options = ns:WorthOfCopy(best, options, copyPrice and copyPrice / n)
+  if ns.SellTooltipFlags and (ns.SellTooltipFlags(realTT)) then best, options = ns:WorthOfBoundCopy(best, options, id) end
   options = options or {}
   lap("worth to you")
   -- An auction sale valued below today's cheapest: with few listed it uses this month's
