@@ -680,3 +680,31 @@ T.test("Hour by hour: several hours go into each item in one pass", function()
   T.ok(changed[h - 6] and changed[h - 2] and not changed[h - 4], "the hours that changed something")
   hourly[72401], hourly[72402] = nil, nil
 end)
+
+-- Codex review of d616dce: with two sends still waiting to go, a failed send went back only
+-- to the second's start, so the first's prices were never sent again.
+T.test("Sync: two sends waiting, then the partner goes: the first one's prices go again", function()
+  ns:SyncCommand("unpair")
+  setup(false)
+  read()
+  local key = ns.MarketKey()
+  ns.db.prices[key] = ns.db.prices[key] or {}
+  local st = ns.db.sync[PARTNER:lower()]
+  local start, was = st.sentUpTo, S.now
+  for i = 1, 40 do ns.db.prices[key][73000 + i] = { m = 100 + i, t = S.now + 1 } end   -- (several pieces)
+  S.now = S.now + 2
+  ns:SyncSend(false)
+  local first = st.sentUpTo
+  ns.db.prices[key][73100] = { m = 5, t = S.now + 1 }
+  S.now = S.now + 2
+  ns:SyncSend(false)
+  T.ok(st.sentUpTo > first, "the second send moved the cursor on")
+  T.fire("CHAT_MSG_SYSTEM", "No player named " .. PARTNER .. " is currently playing.")
+  T.eq(st.sentUpTo, start, "back to before the first send still waiting")
+  for i = 1, 40 do ns.db.prices[key][73000 + i] = nil end
+  ns.db.prices[key][73100] = nil
+  S.now = was
+  T.runTimers()
+  sent = {}
+  ns:SyncCommand("unpair")
+end)

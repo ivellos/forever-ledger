@@ -1289,16 +1289,21 @@ function ns:PackHistoryDay(market, day)
   local hist = (ns.db.history or {})[market] or {}
   local qty = (ns.db.historyQty or {})[market] or {}
   local found, ids = {}, {}
-  for id, s in pairs(hist) do
+  -- (Inside a sliced run it gives frames back: Codex review of ec590a2, a whole hour or day
+  -- took about 65 ms in one frame. Walked from a list of the keys, sorted in slices.)
+  for _, id in ipairs(ns.KeysOf(hist)) do
+    if ns.MaybeYield then ns.MaybeYield() end
+    local s = hist[id]
     if type(id) == "number" and type(s) == "string" then
       local _, tail = splitTail(s)
       local m, a = findDay(tail, day, "(%d+):(%d+)")
       if m then found[id] = { tonumber(m), tonumber(a) }; ids[#ids + 1] = id end
     end
   end
-  table.sort(ids)
+  ns.SortInSlices(ids, function(x, y) return x < y end)
   local out, prev = {}, 0
   for _, id in ipairs(ids) do
+    if ns.MaybeYield then ns.MaybeYield() end
     local m, a = found[id][1], found[id][2]
     local q = type(qty[id]) == "string" and tonumber(findDay(qty[id], day, "(%d+)"))
     out[#out + 1] = b36(id - prev) .. "." .. b36(m) .. "." .. (a ~= m and b36(a) or "") .. "." .. (q and b36(q) or "")
@@ -1442,7 +1447,9 @@ function ns:PackHistoryHour(market, hour)
   local hourly = (ns.db.historyHourly or {})[market] or {}
   local found, ids = {}, {}
   local key = tostring(hour) .. ":"
-  for id, s in pairs(hourly) do
+  for _, id in ipairs(ns.KeysOf(hourly)) do   -- (in slices, as the days above)
+    if ns.MaybeYield then ns.MaybeYield() end
+    local s = hourly[id]
     if type(id) == "number" and type(s) == "string" then
       local m, a, q
       if s:sub(1, #key) == key then m, a, q = s:match("^" .. key .. "(%d+):(%d+):(%d+)")
@@ -1450,9 +1457,10 @@ function ns:PackHistoryHour(market, hour)
       if m then found[id] = { tonumber(m), tonumber(a), tonumber(q) }; ids[#ids + 1] = id end
     end
   end
-  table.sort(ids)
+  ns.SortInSlices(ids, function(x, y) return x < y end)
   local out, prev = {}, 0
   for _, id in ipairs(ids) do
+    if ns.MaybeYield then ns.MaybeYield() end
     local m, a, q = found[id][1], found[id][2], found[id][3]
     out[#out + 1] = b36(id - prev) .. "." .. b36(m) .. "." .. (a ~= m and b36(a) or "") .. "." .. (q > 0 and b36(q) or "")
     prev = id

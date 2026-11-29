@@ -19,7 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - No more "string conversion on a secret string value" errors when the game hides a tooltip line, a trainer's title or an item link from addons: Forever Ledger now skips what it can't read.
 - A trainer whose list the game partly hides is still read, and one failed read no longer stops the recipe book reading trainers until a reload.
-- Sync no longer stutters for a moment when your other account comes online after a long time apart: what changed is sent over several frames, and hours of prices from it are taken in a day at a time.
+- Sync no longer stutters for a moment when your other account comes online after a long time apart: what changed is sent over several frames, and hours of prices are packed and taken in a day at a time.
+- When your other account went offline with two lots of prices still waiting to go, the earlier lot was never sent again. Now it is.
 
 ## [0.30.0] - 2026-11-25
 

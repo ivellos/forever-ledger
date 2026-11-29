@@ -230,9 +230,32 @@ end
 local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
 local function countPrices(p) local n = 0; for _, items in pairs(p or {}) do n = n + count(items) end; return n end
 
+-- One build at a time (Codex review of d616dce): a build can give frames back while it walks
+-- the prices, and a second one started meanwhile would move the cursor under it. Another
+-- request waits and runs once this one is queued (a full one stays full). A build that
+-- stopped with an error is given up after BUILD_STALE seconds.
+local building, again, againFull
+local BUILD_STALE = 60
+local build
 function ns:SyncSend(full)
+  if not partner() or not partnerOnline then return end
+  if building and GetTime() - building < BUILD_STALE then
+    again, againFull = true, againFull or full or false
+    return
+  end
+  building = GetTime()
+  build(full, #queue > 0)
+  building = nil
+  if again then
+    local f = againFull
+    again, againFull = false, false
+    C_Timer.After(0, function() ns:SyncSend(f) end)
+  end
+end
+
+-- queuedBefore: messages from an earlier build may still be waiting to go.
+build = function(full, queuedBefore)
   local to = partner()
-  if not to or not partnerOnline then return end
   local st = state()
   local who, data, now = changes(full and 0 or (st.sentUpTo or 0))
   local nWho = count(who.chars) + count(who.inventory)
@@ -269,8 +292,11 @@ function ns:SyncSend(full)
     end
   end
   n = n + (nData > 0 and send(data, to, nil, true) or 0)   -- (copies: see changes)
-  -- If the partner goes offline before it all arrives, send it again next time.
-  st.previous, st.sentUpTo = st.sentUpTo, now
+  -- If the partner goes offline before it all arrives, send it again next time: back to
+  -- before the oldest build still waiting to go (with two waiting, the second build's start
+  -- would skip the first's prices: Codex review of d616dce).
+  if not queuedBefore then st.previous = st.sentUpTo end
+  st.sentUpTo = now
   ns:Debug(("Sync: sending %d characters, %d with bags, %d prices, %d vendor prices to %s in %d messages."):format(
     count(who.chars), count(who.inventory), countPrices(data.prices), count(data.vendorBuy) + count(data.vendorSell), to, n))
 end
@@ -334,23 +360,30 @@ local function catchUpNext(c)
     ns:Debug("Sync: price history catch-up sent.")
     return
   end
-  local payload, items
-  if job.hour then
-    payload, items = { k = "hh", h = job.hour, left = #c.days - c.i, m = {} }, 0
-  else
-    payload, items = { k = "hd", d = job.day, left = #c.days - c.i, m = {} }, 0
-  end
-  for _, market in ipairs(job.markets) do
-    local packed, n
-    if job.hour then packed, n = ns:PackHistoryHour(market, job.hour)
-    else packed, n = ns:PackHistoryDay(market, job.day) end
-    if n > 0 then payload.m[market], items = packed, items + n end
-  end
-  if items > 0 then
-    local msgs = send(payload, partner())
-    ns:Debug(("Sync: sending one %s of price history, %d items in %d messages (%d to go)."):format(job.hour and "hour" or "day", items, msgs, payload.left))
-  end
-  C_Timer.After(CATCHUP_POLL, function() catchUpNext(c) end)
+  local function nextLater() C_Timer.After(CATCHUP_POLL, function() catchUpNext(c) end) end
+  -- Packed over several frames (Codex review of ec590a2: about 65 ms in one for a full hour).
+  ns.RunInSlices("Sync: packing price history to send", function()
+    local payload, items
+    if job.hour then
+      payload, items = { k = "hh", h = job.hour, left = #c.days - c.i, m = {} }, 0
+    else
+      payload, items = { k = "hd", d = job.day, left = #c.days - c.i, m = {} }, 0
+    end
+    for _, market in ipairs(job.markets) do
+      local packed, n
+      if job.hour then packed, n = ns:PackHistoryHour(market, job.hour)
+      else packed, n = ns:PackHistoryDay(market, job.day) end
+      if n > 0 then payload.m[market], items = packed, items + n end
+    end
+    return payload, items
+  end, function(payload, items)
+    if catchUp ~= c or not partnerOnline then return end   -- (stopped or replaced meanwhile)
+    if items > 0 then
+      local msgs = send(payload, partner())
+      ns:Debug(("Sync: sending one %s of price history, %d items in %d messages (%d to go)."):format(job.hour and "hour" or "day", items, msgs, payload.left))
+    end
+    nextLater()
+  end, nextLater)
 end
 
 -- theirs: the partner's counts from its hello, { [market] = { [day] = items } }.
@@ -652,6 +685,7 @@ local function endLink()
   queue, sending, booksSent, booksChanged, partnerBooks, partnerOnline = {}, false, nil, true, false, false
   front = 0   -- (Codex review of 9b4bc1d: a new link inherited the old queue's urgent count)
   askedFor, catchUp, historyGot, hourBuf = nil, nil, nil, nil
+  building, again, againFull = nil, false, false
   stopIncoming()
   return shared
 end
