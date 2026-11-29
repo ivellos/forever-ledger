@@ -34,7 +34,7 @@ read_globals = {
   "CANCEL", "NO", "OKAY", "SAVE", "YES",
 
   -- Common engine helpers, events, names, money, sound and cursor/UI functions.
-  "Ambiguate", "ChatFrame_AddMessageEventFilter", "ChatFrame_SendTell", "ClearCursor",
+  "Ambiguate", "ChatFrame_AddMessageEventFilter", "ChatFrame_RemoveMessageEventFilter", "ChatFrame_SendTell", "ClearCursor",
   "ClearOverrideBindings", "CreateFrame", "date", "debugprofilestop", "debugstack", "geterrorhandler",
   "GetCoinTextureString", "GetCurrentKeyBoardFocus", "GetCursorInfo", "GetCursorPosition",
   "GetCVar", "GetLocale", "GetFileIDFromPath", "GetMoney", "GetMouseFoci", "GetMouseFocus",
