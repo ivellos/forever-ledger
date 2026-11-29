@@ -8,7 +8,8 @@ local clock = debugprofilestop or function() return GetTime() * 1000 end
 -- "Worth to you" lists only the best few ways.
 -- The item on GameTooltip right now, and whether its full lines are already there
 -- (compact mode: pressing Shift adds them to the tooltip that's showing).
-local shownID, shownFull, shownCopyPrice, shownWidth
+local shownID, shownFull, shownCopyPrice
+local flushed = setmetatable({}, { __mode = "k" })   -- [tooltip] = { width, rows }: its stack column so far
 local debugLinks = {}   -- tooltip links already shown in debug
 
 -- Price history while Ctrl is held (ForeverForge has the same; owner, October 3):
@@ -284,17 +285,30 @@ local function newBuffer(real)
     if n > 1 then row.each, row.stack = ns.LocalizeText("each"), ns.LocalizeText("stack of %d"):format(n) else row.right = "" end
     self.rows[#self.rows + 1] = row
   end
-  -- Writes it all to the real tooltip. width: the stack column's width so far on this
-  -- tooltip (the details line up with the short part above them). Returns the width used.
-  function b:Flush(width)
+  -- Writes it all to the real tooltip. width and earlier: the stack column's width so far on
+  -- this tooltip and its rows already written ({ line, each, stack }), so the details line up
+  -- with the short part above them; when the details are wider, those rows are padded again
+  -- (Codex review of f54a338). Returns the width used and every stack row written.
+  function b:Flush(width, earlier)
     width = width or 0
+    local start = width
     for _, row in ipairs(self.rows) do
       if row.stack then width = math.max(width, textWidth(row.stack)) end
+    end
+    local written = {}
+    for _, r in ipairs(earlier or {}) do written[#written + 1] = r end
+    local name = real.GetName and real:GetName()
+    if width > start and name then
+      for _, r in ipairs(written) do
+        local fs = _G[name .. "TextRight" .. r.line]
+        if fs and fs.SetText then fs:SetText(r.each .. spaces(width - textWidth(r.stack) + COL_GAP) .. r.stack) end
+      end
     end
     for _, row in ipairs(self.rows) do
       if row.stack then
         local pad = spaces(width - textWidth(row.stack) + COL_GAP)
         real:AddDoubleLine(row.text, row.each .. pad .. row.stack, row.r, row.g, row.b, row.rr, row.rg, row.rb)
+        if real.NumLines then written[#written + 1] = { line = real:NumLines(), each = row.each, stack = row.stack } end
       elseif row.each then
         real:AddDoubleLine(row.text, row.each, row.r, row.g, row.b, row.rr, row.rg, row.rb)
       elseif row.right then
@@ -303,7 +317,7 @@ local function newBuffer(real)
         real:AddLine(row.text, row.r, row.g, row.b, row.wrap)
       end
     end
-    return width
+    return width, written
   end
   return b
 end
@@ -690,8 +704,9 @@ local function addLines(realTT, id, part, copyPrice)
     ns:AddTooltipLine(tt, text, 0.5, 0.5, 0.5, true)
   end
   -- Written out, the details lined up with the short part already on the tooltip.
-  local width = tt:Flush(addingDetails and realTT == GameTooltip and shownWidth or 0)
-  if realTT == GameTooltip then shownWidth = width end
+  local prev = addingDetails and flushed[realTT]
+  local width, written = tt:Flush(prev and prev.width or 0, prev and prev.rows or nil)
+  flushed[realTT] = { width = width, rows = written }
   lap("hints")
 end
 

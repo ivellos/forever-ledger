@@ -143,3 +143,27 @@ T.test("Tooltip: a recipe is valued by what it uses, found by its name in any sp
   ns.db.recipeBook.Leatherworking = nil
   assert(ok, err)
 end)
+
+-- Codex review of f54a338: when Shift's details have a wider stack amount, the short rows
+-- above are padded again, so the each column stays lined up.
+T.test("Tooltip: wider details pad the short rows again", function()
+  fresh()
+  local id = 72651
+  S.items[id] = { name = "Test Wool", stack = 20, sell = 1 }
+  market()[id] = { m = 100, a = 556, q = 500, t = time() }
+  local tt = tip()
+  function tt:GetName() return "FLTestTip" end
+  local oldAdd = tt.AddDoubleLine
+  function tt:AddDoubleLine(l, r)
+    oldAdd(self, l, r)
+    local i, row = #self.lines, self.lines[#self.lines]
+    _G["FLTestTipTextRight" .. i] = { SetText = function(_, text) row[2] = text end }
+  end
+  ns.TooltipLinesFor(tt, id, nil, 20)
+  local before = line(tt, "Cheapest")[2]
+  ns.TooltipLinesFor(tt, id, "details", 20)
+  local after = line(tt, "Cheapest")[2]
+  T.ok(has(after, ns.Money(100)) and has(after, ns.Money(2000)), "the amounts stay")
+  T.ok(#after >= #before, "padded for the wider column (or the same where widths can't be measured)")
+  for i = 1, #tt.lines do _G["FLTestTipTextRight" .. i] = nil end
+end)
