@@ -23,6 +23,7 @@ local REASSEMBLE_TIMEOUT = 120   -- seconds with nothing new for a half-received
 local CATCHUP_DAYS = 14      -- finished days of price history a partner can fill in
 local CATCHUP_POLL = 2       -- seconds between checks for a quiet moment to send the next day
 local CATCHUP_HOURS = 7 * 24  -- finished hours of hour-by-hour prices a partner can fill in (History.lua keeps a week)
+local HOUR_BATCH = 24         -- hours from a partner merged together (each merge rebuilds the item's week)
 
 local queue, sending = {}, false
 local incoming = {}          -- [sender .. id] = { parts, n, got, t }
@@ -39,6 +40,7 @@ local booksSent              -- books on their way: { to = cursor, waitUntil = G
 local askedFor               -- who the question about gold and sales was about
 local catchUp                -- price history days on their way: { days = { { day, markets } }, i }
 local historyGot             -- days of price history received in this catch-up: { days, items }
+local hourBuf                -- hours received but not merged yet: { n, m = { [market] = { [hour] = packed } } }
 local lastBooksIn            -- the last books received, for /fl sync books: { t, chars, entries, to, merged }
 
 -- In Forever, UnitName's second value is the last name ("Iveilos", "Veren"), not a server.
@@ -102,12 +104,12 @@ local function pump()
   C_Timer.After(SEND_GAP, pump)
 end
 
-local function send(payload, to, urgent)
+local function send(payload, to, urgent, sliced)
   if not to then return 0 end
   to = fullName(to)
   counter = counter + 1
   local id = ("%d%d"):format(time() % 100000, counter)
-  local text = ns.Serialize(payload)
+  local text = ns.Serialize(payload, sliced)
   local n = math.ceil(#text / CHUNK)
   for i = 1, n do
     local piece = { to = to, text = ("%s:%d:%d:"):format(id, i, n) .. text:sub((i - 1) * CHUNK + 1, i * CHUNK) }
@@ -192,9 +194,20 @@ local function changes(since)
   local watch = {}
   for _, id in ipairs(ns:WatchList()) do watch[id] = true end
   local priceSince = math.max(since, now - PRICE_HOURS * 3600)
-  for market, items in pairs(ns.db.prices) do
-    for id, rec in pairs(items) do
-      if (rec.t or 0) > priceSince then
+  -- Inside a sliced run, walked from lists of the keys and giving frames back (Frank's /fl
+  -- perf, November 29: 79 ms in one frame answering a hello after a long time apart).
+  local sliced = ns.InSlices and ns.InSlices()
+  local function eachKey(t)
+    if not sliced then local k; return function() k = next(t, k); return k end end
+    local list, i = ns.KeysOf(t), 0
+    return function() i = i + 1; return list[i] end
+  end
+  for market in eachKey(ns.db.prices) do
+    local items = ns.db.prices[market] or {}
+    for id in eachKey(items) do
+      if ns.MaybeYield then ns.MaybeYield() end
+      local rec = items[id]
+      if type(rec) == "table" and (rec.t or 0) > priceSince then
         data.prices[market] = data.prices[market] or {}
         -- The price ladder only for materials and products of recipes, to keep it small.
         local copy = { m = rec.m, a = rec.a, q = rec.q, t = rec.t, src = rec.src, none = rec.none }
@@ -205,7 +218,11 @@ local function changes(since)
   end
   -- What vendors pay comes from the game on every client, so it isn't sent.
   for id, rec in pairs(ns.db.vendorBuy) do
-    if (rec.t or 0) > since then data.vendorBuy[id] = rec end
+    if (rec.t or 0) > since then
+      local copy = {}   -- (a copy: the payload is walked over several frames)
+      for k, v in pairs(rec) do copy[k] = v end
+      data.vendorBuy[id] = copy
+    end
   end
   return who, data, now
 end
@@ -251,7 +268,7 @@ function ns:SyncSend(full)
       end)
     end
   end
-  n = n + (nData > 0 and send(data, to) or 0)
+  n = n + (nData > 0 and send(data, to, nil, true) or 0)   -- (copies: see changes)
   -- If the partner goes offline before it all arrives, send it again next time.
   st.previous, st.sentUpTo = st.sentUpTo, now
   ns:Debug(("Sync: sending %d characters, %d with bags, %d prices, %d vendor prices to %s in %d messages."):format(
@@ -425,6 +442,7 @@ local function handle(payload, sender)
     local mineH = ns:HistoryHourCounts(lastHours())
     if ns.SlicePart then ns.SlicePart("a hello") end
     if not payload.reply then hello(true, mine, mineH) end
+    if ns.SlicePart then ns.SlicePart("a hello: sending what changed") end
     if first then
       ns:Print(("Sync: connected to %s."):format(partner()))
       if ns.RefreshSettings then ns:RefreshSettings() end
@@ -436,17 +454,38 @@ local function handle(payload, sender)
     partnerOnline = true
     local hour = payload.k == "hh"
     if ns.SlicePart then ns.SlicePart(hour and "an hour of price history" or "a day of price history") end   -- (in /fl perf)
+    historyGot = historyGot or { days = 0, hours = 0, items = 0 }
     local n = 0
-    for market, packed in pairs(type(payload.m) == "table" and payload.m or {}) do
-      if hour then n = n + ns:MergeHistoryHour(market, payload.h, packed)
-      else n = n + ns:MergeHistoryDay(market, payload.d, packed) end
+    if hour then
+      -- Hours are kept until a day's worth (or the last) has come, then merged in one go:
+      -- one at a time rebuilt each item's hours every message (Frank's /fl perf, November
+      -- 29: 100 MB of leftovers for 120 hours). Any not merged come again at the next hello.
+      hourBuf = hourBuf or { n = 0, m = {} }
+      hourBuf.n = hourBuf.n + 1
+      for market, packed in pairs(type(payload.m) == "table" and payload.m or {}) do
+        if type(market) == "string" then
+          hourBuf.m[market] = hourBuf.m[market] or {}
+          hourBuf.m[market][tonumber(payload.h) or -1] = packed
+        end
+      end
+      if payload.left == 0 or hourBuf.n >= HOUR_BATCH then
+        local buf, changedHours = hourBuf, {}
+        hourBuf = nil
+        for market, hours in pairs(buf.m) do
+          local items, changed = ns:MergeHistoryHours(market, hours)
+          n = n + items
+          for h in pairs(changed) do changedHours[h] = true end
+        end
+        for _ in pairs(changedHours) do historyGot.hours = (historyGot.hours or 0) + 1 end
+      end
+    else
+      for market, packed in pairs(type(payload.m) == "table" and payload.m or {}) do
+        n = n + ns:MergeHistoryDay(market, payload.d, packed)
+      end
+      if n > 0 then historyGot.days = historyGot.days + 1 end
     end
     ns:Debug(("Sync: received one %s of price history from %s, %d items changed."):format(hour and "hour" or "day", sender, n))
-    historyGot = historyGot or { days = 0, hours = 0, items = 0 }
-    if n > 0 then
-      if hour then historyGot.hours = (historyGot.hours or 0) + 1 else historyGot.days = historyGot.days + 1 end
-      historyGot.items = historyGot.items + n
-    end
+    historyGot.items = historyGot.items + n
     if n > 0 and not hour and not ns.InvalidateItem and ns.InvalidateValues then ns:InvalidateValues() end   -- (else each item, History.lua)
     if payload.left == 0 then
       local days, hours = historyGot.days, historyGot.hours or 0
@@ -612,7 +651,7 @@ local function endLink()
   s.syncMoney, s.syncBags = false, false
   queue, sending, booksSent, booksChanged, partnerBooks, partnerOnline = {}, false, nil, true, false, false
   front = 0   -- (Codex review of 9b4bc1d: a new link inherited the old queue's urgent count)
-  askedFor, catchUp, historyGot = nil, nil, nil
+  askedFor, catchUp, historyGot, hourBuf = nil, nil, nil, nil
   stopIncoming()
   return shared
 end

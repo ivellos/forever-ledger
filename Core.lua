@@ -1469,7 +1469,7 @@ end)
 ---------------------------------------------------------------------------
 -- Export / import (plain-text format, no code execution)
 ---------------------------------------------------------------------------
-local function ser(v, out)
+local function ser(v, out, sliced)
   local t = type(v)
   if t == "number" then
     out[#out + 1] = "n" .. tostring(v) .. ";"
@@ -1480,10 +1480,11 @@ local function ser(v, out)
   elseif t == "table" then
     out[#out + 1] = "{"
     for k, val in pairs(v) do
+      if sliced then ns.MaybeYield() end
       local kt = type(k)
       if (kt == "string" or kt == "number") and type(val) ~= "function" then
-        ser(k, out)
-        ser(val, out)
+        ser(k, out, sliced)
+        ser(val, out, sliced)
       end
     end
     out[#out + 1] = "}"
@@ -1519,9 +1520,11 @@ local function des(s, i)
   error("Import text is damaged near character " .. i .. ".")
 end
 
-function ns.Serialize(v)
+-- sliced: v is a table of the caller's own (nothing else changes it), so inside a sliced
+-- run the walk may give frames back (Sync.lua's prices after a hello).
+function ns.Serialize(v, sliced)
   local out = { "FL1:" }
-  ser(v, out)
+  ser(v, out, sliced)
   return table.concat(out)
 end
 

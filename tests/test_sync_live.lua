@@ -658,3 +658,25 @@ T.test("/fl sync books reports both sides", function()
   ns:SyncCommand("unpair")
   ns:SyncCommand("books")
 end)
+
+-- Frank's /fl perf, November 29: 120 hours merged one at a time made 100 MB of leftovers.
+T.test("Hour by hour: several hours go into each item in one pass", function()
+  local key = ns.MarketKey()
+  local h = math.floor(time() / 3600)
+  ns.db.historyHourly = ns.db.historyHourly or {}
+  ns.db.historyHourly[key] = ns.db.historyHourly[key] or {}
+  local hourly = ns.db.historyHourly[key]
+  hourly[72401] = ("%d:100:110:5"):format(h - 4)
+  hourly[72402] = nil
+  local b = ns.Base36
+  local n, changed = ns:MergeHistoryHours(key, {
+    [h - 6] = b(72401) .. ".2s..",                          -- before the hour it has
+    [h - 4] = b(72401) .. ".2s..1",                         -- the hour it has, no cheaper, fewer listed
+    [h - 2] = b(72401) .. ".2r.2t.3," .. b(1) .. ".1a..",   -- after it, and a second item
+  })
+  T.eq(hourly[72401], ("%d:100:100:0|%d:100:110:5|%d:99:101:3"):format(h - 6, h - 4, h - 2), "in order, the hour it had unchanged")
+  T.eq(hourly[72402], ("%d:46:46:0"):format(h - 2))
+  T.eq(n, 2, "two items changed")
+  T.ok(changed[h - 6] and changed[h - 2] and not changed[h - 4], "the hours that changed something")
+  hourly[72401], hourly[72402] = nil, nil
+end)

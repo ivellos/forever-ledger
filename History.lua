@@ -1460,53 +1460,81 @@ function ns:PackHistoryHour(market, hour)
   return table.concat(out, ","), #out
 end
 
--- One item's hour into its hour-by-hour string, in order. An hour you have keeps the
--- lower cheapest, your own typical and the most listed. True if anything changed.
-local function mergeHour(s, h, m, a, q)
-  local out, placed, changed = {}, false, false
+-- New hours into one item's hour-by-hour string, in order, in one pass (Frank's /fl perf,
+-- November 29: merging the week hour by hour rebuilt each item's string once an hour and
+-- left 100 MB of leftovers). list = { { h, m, a, q }, ... } sorted by hour. An hour you
+-- have keeps the lower cheapest, your own typical and the most listed. Returns the new
+-- string and the hours that changed (nil if none).
+local function mergeHours(s, list)
+  local out, changed, i = {}, nil, 1
+  local function add(n)
+    out[#out + 1] = ("%.0f:%.0f:%.0f:%.0f"):format(n[1], n[2], n[3], n[4])
+    changed = changed or {}
+    changed[#changed + 1] = n[1]
+  end
   for e in s:gmatch("[^|]+") do
-    local eh, em, ea, eq = e:match("^(%d+):(%d+):(%d+):(%d+)")
-    eh = tonumber(eh)
-    if eh == h then
-      placed = true
-      local nm, nq = math.min(m, tonumber(em)), math.max(q, tonumber(eq))
-      if nm ~= tonumber(em) or nq ~= tonumber(eq) then
-        e = ("%.0f:%.0f:%s:%.0f"):format(h, nm, ea, nq)
-        changed = true
+    local eh = tonumber(e:match("^(%d+):"))
+    while eh and list[i] and list[i][1] < eh do add(list[i]); i = i + 1 end
+    if eh and list[i] and list[i][1] == eh then
+      local n = list[i]
+      i = i + 1
+      local em, ea, eq = e:match("^%d+:(%d+):(%d+):(%d+)")
+      em, eq = tonumber(em), tonumber(eq)
+      if em and (n[2] < em or n[4] > eq) then
+        e = ("%.0f:%.0f:%s:%.0f"):format(eh, math.min(n[2], em), ea, math.max(n[4], eq))
+        changed = changed or {}
+        changed[#changed + 1] = eh
       end
-    elseif eh and eh > h and not placed then
-      out[#out + 1] = ("%.0f:%.0f:%.0f:%.0f"):format(h, m, a, q)
-      placed, changed = true, true
     end
     out[#out + 1] = e
   end
-  if not placed then
-    out[#out + 1] = ("%.0f:%.0f:%.0f:%.0f"):format(h, m, a, q)
-    changed = true
-  end
-  return table.concat(out, "|"), changed
+  while list[i] do add(list[i]); i = i + 1 end
+  return changed and table.concat(out, "|") or s, changed
 end
 
--- A partner's hour: returns how many items changed. Hours older than a week, and the hour
--- still going, aren't taken.
+-- A partner's hours, { [hour] = packed }: returns how many items changed and the set of
+-- hours that changed something. Hours older than a week, and the hour still going, aren't
+-- taken.
+function ns:MergeHistoryHours(market, hours)
+  if type(market) ~= "string" or type(hours) ~= "table" then return 0, {} end
+  local now = thisHour()
+  local byItem = {}
+  for hour, packed in pairs(hours) do
+    hour = tonumber(hour)
+    if hour and type(packed) == "string" and hour < now and hour > now - HOURLY_PRICE_HOURS then
+      local id = 0
+      for e in (packed .. ","):gmatch("([^,]*),") do
+        if ns.MaybeYield then ns.MaybeYield() end
+        local step, m, a, q = e:match("^(%w+)%.(%w+)%.(%w*)%.(%w*)$")
+        step, m = tonumber(step or "", 36), tonumber(m or "", 36)
+        if not (step and m) then break end   -- (after a damaged entry the ids can't be trusted)
+        id = id + step
+        local l = byItem[id]
+        if not l then l = {}; byItem[id] = l end
+        l[#l + 1] = { hour, m, tonumber(a, 36) or m, tonumber(q, 36) or 0 }
+      end
+    end
+  end
+  local hourly = marketTable("historyHourly", market)
+  local n, changedHours = 0, {}
+  local function byHour(x, y) return x[1] < y[1] end
+  for id, list in pairs(byItem) do   -- (a table of our own: safe to give frames back)
+    if ns.MaybeYield then ns.MaybeYield() end
+    if #list > 1 then table.sort(list, byHour) end
+    local s, changed = mergeHours(hourly[id] or "", list)
+    if changed then
+      hourly[id], n = s, n + 1
+      for _, h in ipairs(changed) do changedHours[h] = true end
+    end
+  end
+  return n, changedHours
+end
+
+-- One hour: returns how many items changed.
 function ns:MergeHistoryHour(market, hour, packed)
   hour = tonumber(hour)
-  if type(market) ~= "string" or type(packed) ~= "string" or not hour then return 0 end
-  local now = thisHour()
-  if hour >= now or hour <= now - HOURLY_PRICE_HOURS then return 0 end
-  local hourly = marketTable("historyHourly", market)
-  local id, n = 0, 0
-  for e in (packed .. ","):gmatch("([^,]*),") do
-    if ns.MaybeYield then ns.MaybeYield() end
-    local step, m, a, q = e:match("^(%w+)%.(%w+)%.(%w*)%.(%w*)$")
-    step, m = tonumber(step or "", 36), tonumber(m or "", 36)
-    if not (step and m) then break end   -- (after a damaged entry the ids can't be trusted)
-    id = id + step
-    a, q = tonumber(a, 36) or m, tonumber(q, 36) or 0
-    local s, changed = mergeHour(hourly[id] or "", hour, m, a, q)
-    if changed then hourly[id], n = s, n + 1 end
-  end
-  return n
+  if not hour then return 0 end
+  return (ns:MergeHistoryHours(market, { [hour] = packed }))
 end
 
 ---------------------------------------------------------------------------
