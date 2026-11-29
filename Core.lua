@@ -1442,6 +1442,14 @@ ns:On("ADDON_LOADED", function(name)
     ForeverLedgerDB.hourProfile = ForeverLedgerDB.hourProfile or {}
     ForeverLedgerDB.schema = 14
   end
+  -- Tooltip size (November 29): "compact" became the normal short tooltip ("full"), and
+  -- "all" is new. Every load, as a profile can be imported with the old value.
+  for _, t in ipairs({ ForeverLedgerDB.settings or {}, ForeverLedgerDB.settingsAccount or {} }) do
+    if t.tipMode == "compact" then t.tipMode = "full" end
+  end
+  for _, p in pairs(type(ForeverLedgerDB.profiles) == "table" and ForeverLedgerDB.profiles or {}) do
+    if type(p) == "table" and p.tipMode == "compact" then p.tipMode = "full" end
+  end
   -- Settings per character (below): while a character used its own, the shared settings
   -- were also kept under settingsAccount. If the game ever saved the stand-in instead of
   -- the real table, this brings them back.

@@ -24,7 +24,7 @@
 ## Everything it does
 
 ### Finding gold
-- **Tooltips:** what an item is worth to you (you choose which ways count) and the best few ways to use it, the auction price, how fast it sells, what it disenchants into, how many crafts and quests use it (Shift lists them; "keep it" if you will), and Darkmoon Faire turn-ins. Hold Ctrl for its price history. One line with Shift for more, if you prefer.
+- **Tooltips:** short and clear: the auction price and usual price (each and for the whole stack), what an item is worth to you (you choose which ways count), the profit if one of your characters can craft it, and on recipes who knows it, who can learn it and when it pays for itself. Hold Shift for the details: other ways to use it, how fast it sells, what it disenchants into, price history, and the crafts and quests that use it ("keep it" if you will). Darkmoon Faire turn-ins too.
 - **Gold making:** every way to make gold in one tab: crafts that sell to a vendor or on the auction house, conversions, vendor flips, deals, disenchanting and Booty Bay, with what each costs and brings, the profit and how many times you could do it. Save your filters as quick buttons. Click a craft to see the cheapest way to get its materials, and add them to a shopping list.
 - **Deals:** listings well below their usual price, with the usual price, how many days of scans it's based on, the next listing up and the resale profit, rated Good, Fair or Thin. A Booty Bay view compares the neutral auction house with yours, each after its own cut.
 - **Scan once:** one reading of the whole auction house, then everything in the groups you tick with its cheapest and usual price, best deals first.

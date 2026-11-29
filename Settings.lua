@@ -163,10 +163,10 @@ local PAGES = {
         { sub = "Size and detail" },
         { key = "tooltip", label = "Tooltip lines", kind = "check", help = "Forever Ledger's lines on item tooltips." },
         { key = "tipMode", label = "Tooltip size", kind = "choice", options = {
-            { "full", "Everything" }, { "compact", "Short, Shift for more" } },
-          help = "Short shows today's cheapest auction price and what an item is worth to you; press Shift for the rest." },
-        { key = "tipOptions", label = "Ways under Worth to you", kind = "number", suffix = "ways", min = 1, max = 10,
-          help = "How many ways to use an item to list, best first." },
+            { "full", "Short, Shift for details" }, { "all", "Everything at once" } },
+          help = "Short shows the auction house price (each and for the stack), the usual price, what an item is worth to you and, if one of your characters can make it, the profit; hold Shift for the rest. Everything at once always shows the details." },
+        { key = "tipOptions", label = "Ways to use it, in the details", kind = "number", suffix = "ways", min = 2, max = 10,
+          help = "How many ways to use an item the details list, counting the best one shown above them." },
         -- On the first tab, where it's found (owner, November 8: "not sure where this
         -- option is" on What they show).
         { sub = "Price window" },
@@ -179,13 +179,13 @@ local PAGES = {
       { name = "What they show", rows = {
         { sub = "Prices and worth" },
         { key = "tipPrice", label = "Auction and vendor prices", kind = "check",
-          help = "The cheapest on the auction house (how many listed, how long ago), the average of the cheapest 20, and what a vendor sells it for." },
-        { key = "tipHistory", label = "Price history while Ctrl is held", kind = "check",
-          help = "Hold Ctrl over an item for the cheapest price over the last 14 days, which way it's heading, the usual price this month, how many are usually listed and the lowest price ever seen." },
+          help = "The cheapest on the auction house (how long ago) and the usual price this month; in the details, the average of the cheapest 20, how many are listed and what a vendor sells it for." },
+        { key = "tipHistory", label = "Price history in the details", kind = "check",
+          help = "With Shift held: the typical price over the last 14 days, which way it's heading, how many are usually listed and the lowest price ever seen." },
         { key = "tipSpeed", label = "How fast it sells", kind = "check",
           help = "Fast, Steady, Slow, Rare or No sales seen, once there are 3 hours of scans to judge by (and, in the first day, at least 3 sales)." },
         { key = "tipWorth", label = "Worth to you", kind = "check",
-          help = "The best way to use the item (auction house, vendor, disenchanting or crafting it into something) and the next best few." },
+          help = "The best way to use the item (auction house, vendor, disenchanting or crafting it into something), with the next best few in the details; Craft it, the profit when one of your characters can make it; and on recipes, who knows it, who can learn it and how many crafts pay for it." },
         { key = "tipSell", label = "Sell suggestion", kind = "check",
           help = "On items in your bags: keep it (a quest needs it, a recipe of yours uses it, you watch it, it's on your list), or sell it to a vendor, at the auction house, or Close call when the two are near, with the reason; disenchanting too when it brings more. Only a suggestion: nothing is sold." },
         -- Which ways count (issue #15, October 22). Only the tooltip and the Characters

@@ -102,40 +102,50 @@ function ns:ItemPriceSummary(id, suffix)
     end
   end
 
-  -- Crafting it: materials at what buying them costs today (auction house, or a vendor
-  -- where that's cheaper), against what selling one brings.
-  local recipe = ns.RecipeFor and ns:RecipeFor(id)
-  if recipe and recipe.r and #recipe.r > 0 then
-    local c = { prof = recipe.prof, who = recipe.who, classic = recipe.classic, oq = math.max(recipe.oq or 1, 1), mats = {} }
-    local total = 0
-    for _, r in ipairs(recipe.r) do
-      local qty = r[2] or 1
-      local cost = ns.CostToBuy and ns:CostToBuy(r[1], qty)
-      local mb, mk, ma = ns:ItemLocations(r[1])
-      c.mats[#c.mats + 1] = { id = r[1], qty = qty, cost = cost, have = mb + mk + ma }
-      if cost then total = total + cost else c.missing = c.missing or r[1] end
-    end
-    if not c.missing then c.cost = total / c.oq end
-    -- What one sells for: the auction house value Worth to you shows (the lower of today's
-    -- price and the usual one, after the cut and one unsold listing's deposit), so the two
-    -- never disagree (owner's screenshot, November 8: Bolt of Silk Cloth showed 59c profit
-    -- at 8s 55c while Worth to you said 7s 35c).
-    local ah
-    if not suffix and ns.Options then
-      for _, o in ipairs(ns:Options(id)) do
-        if o.kind == "ah" then ah = o; break end
-      end
-    end
-    if ah then
-      c.sells, c.deposit = ah.value, ah.deposit or 0
-    else
-      local price = s.usual or s.cheapest
-      if price then c.sells, c.deposit = ns:AuctionSaleValue(id, price) end
-    end
-    if c.cost and c.sells then c.profit = c.sells - c.cost end
-    s.craft = c
-  end
+  s.craft = ns:CraftQuote(id, suffix, s.usual or s.cheapest, true)
   return s
+end
+
+-- Crafting it: materials at what buying them costs today (auction house, or a vendor
+-- where that's cheaper), against what selling one brings. Shared by the price window and
+-- tooltips (Craft it). fallback: the price to value a sale at when there's no auction
+-- house way (a version of gear); withHave: also count each material you have (slower).
+-- Returns { prof, who, classic, oq, mats = { { id, qty, cost, have } }, cost (each),
+-- missing, sells, deposit, profit } or nil when no recipe makes it.
+function ns:CraftQuote(id, suffix, fallback, withHave)
+  local recipe = ns.RecipeFor and ns:RecipeFor(id)
+  if not (recipe and recipe.r and #recipe.r > 0) then return end
+  local c = { prof = recipe.prof, who = recipe.who, classic = recipe.classic, oq = math.max(recipe.oq or 1, 1), mats = {} }
+  local total = 0
+  for _, r in ipairs(recipe.r) do
+    local qty = r[2] or 1
+    local cost = ns.CostToBuy and ns:CostToBuy(r[1], qty)
+    local have
+    if withHave then
+      local mb, mk, ma = ns:ItemLocations(r[1])
+      have = mb + mk + ma
+    end
+    c.mats[#c.mats + 1] = { id = r[1], qty = qty, cost = cost, have = have }
+    if cost then total = total + cost else c.missing = c.missing or r[1] end
+  end
+  if not c.missing then c.cost = total / c.oq end
+  -- What one sells for: the auction house value Worth to you shows (the lower of today's
+  -- price and the usual one, after the cut and one unsold listing's deposit), so the two
+  -- never disagree (owner's screenshot, November 8: Bolt of Silk Cloth showed 59c profit
+  -- at 8s 55c while Worth to you said 7s 35c).
+  local ah
+  if not suffix and ns.Options then
+    for _, o in ipairs(ns:Options(id)) do
+      if o.kind == "ah" then ah = o; break end
+    end
+  end
+  if ah then
+    c.sells, c.deposit = ah.value, ah.deposit or 0
+  elseif fallback then
+    c.sells, c.deposit = ns:AuctionSaleValue(id, fallback)
+  end
+  if c.cost and c.sells then c.profit = c.sells - c.cost end
+  return c
 end
 
 ---------------------------------------------------------------------------
