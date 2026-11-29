@@ -104,12 +104,15 @@ local function pump()
   C_Timer.After(SEND_GAP, pump)
 end
 
-local function send(payload, to, urgent, sliced)
+-- stillOwner (optional): checked after a sliced serialization; if it says no, nothing is
+-- queued (a newer build took over meanwhile) and send returns 0, true.
+local function send(payload, to, urgent, sliced, stillOwner)
   if not to then return 0 end
   to = fullName(to)
+  local text = ns.Serialize(payload, sliced)
+  if stillOwner and not stillOwner() then return 0, true end
   counter = counter + 1
   local id = ("%d%d"):format(time() % 100000, counter)
-  local text = ns.Serialize(payload, sliced)
   local n = math.ceil(#text / CHUNK)
   for i = 1, n do
     local piece = { to = to, text = ("%s:%d:%d:"):format(id, i, n) .. text:sub((i - 1) * CHUNK + 1, i * CHUNK) }
@@ -233,8 +236,11 @@ local function countPrices(p) local n = 0; for _, items in pairs(p or {}) do n =
 -- One build at a time (Codex review of d616dce): a build can give frames back while it walks
 -- the prices, and a second one started meanwhile would move the cursor under it. Another
 -- request waits and runs once this one is queued (a full one stays full). A build that
--- stopped with an error is given up after BUILD_STALE seconds.
+-- stopped with an error is given up after BUILD_STALE seconds. Each build has a number: one
+-- taken over (stale, or the link ended) stops when it next wakes, before it queues anything
+-- more or moves the cursor, and leaves the newer one's slot alone (Codex review of 7fadb63).
 local building, again, againFull
+local buildGen = 0
 local BUILD_STALE = 60
 local build
 function ns:SyncSend(full)
@@ -243,8 +249,12 @@ function ns:SyncSend(full)
     again, againFull = true, againFull or full or false
     return
   end
+  buildGen = buildGen + 1
+  local mine = buildGen
+  local function owner() return buildGen == mine end
   building = GetTime()
-  build(full, #queue > 0)
+  build(full, #queue > 0, owner)
+  if not owner() then return end   -- (taken over: the newer build carries on)
   building = nil
   if again then
     local f = againFull
@@ -254,10 +264,11 @@ function ns:SyncSend(full)
 end
 
 -- queuedBefore: messages from an earlier build may still be waiting to go.
-build = function(full, queuedBefore)
+build = function(full, queuedBefore, owner)
   local to = partner()
   local st = state()
   local who, data, now = changes(full and 0 or (st.sentUpTo or 0))
+  if not owner() then return end   -- (gave frames back above and was taken over)
   local nWho = count(who.chars) + count(who.inventory)
   local nData = countPrices(data.prices) + count(data.vendorBuy) + count(data.vendorSell)
   -- The Dashboard and Ledger's books: everything the first time, then what's new.
@@ -291,7 +302,11 @@ build = function(full, queuedBefore)
       end)
     end
   end
-  n = n + (nData > 0 and send(data, to, nil, true) or 0)   -- (copies: see changes)
+  if nData > 0 then
+    local sent, dropped = send(data, to, nil, true, owner)   -- (copies: see changes)
+    if dropped then return end
+    n = n + sent
+  end
   -- If the partner goes offline before it all arrives, send it again next time: back to
   -- before the oldest build still waiting to go (with two waiting, the second build's start
   -- would skip the first's prices: Codex review of d616dce).
@@ -686,6 +701,7 @@ local function endLink()
   front = 0   -- (Codex review of 9b4bc1d: a new link inherited the old queue's urgent count)
   askedFor, catchUp, historyGot, hourBuf = nil, nil, nil, nil
   building, again, againFull = nil, false, false
+  buildGen = buildGen + 1   -- (a build still running for the old link stops)
   stopIncoming()
   return shared
 end

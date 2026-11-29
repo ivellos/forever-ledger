@@ -109,11 +109,12 @@ end
 -- Crafting it: materials at what buying them costs today (auction house, or a vendor
 -- where that's cheaper), against what selling one brings. Shared by the price window and
 -- tooltips (Craft it). fallback: the price to value a sale at when there's no auction
--- house way (a version of gear); withHave: also count each material you have (slower).
+-- house way (a version of gear); withHave: also count each material you have (slower);
+-- recipe: a recipe to quote ({ r, oq, prof }) instead of the one RecipeFor picks.
 -- Returns { prof, who, classic, oq, mats = { { id, qty, cost, have } }, cost (each),
 -- missing, sells, deposit, profit } or nil when no recipe makes it.
-function ns:CraftQuote(id, suffix, fallback, withHave)
-  local recipe = ns.RecipeFor and ns:RecipeFor(id)
+function ns:CraftQuote(id, suffix, fallback, withHave, recipe)
+  recipe = recipe or (ns.RecipeFor and ns:RecipeFor(id))
   if not (recipe and recipe.r and #recipe.r > 0) then return end
   local c = { prof = recipe.prof, who = recipe.who, classic = recipe.classic, oq = math.max(recipe.oq or 1, 1), mats = {} }
   local total = 0

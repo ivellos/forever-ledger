@@ -93,3 +93,53 @@ T.test("Tooltip: Everything at once shows the details without Shift", function()
   T.eq(line(tt, "Shift for details"), nil, "and no Shift hint")
   ns.db.settings.tipMode = "full"
 end)
+
+-- Codex review of eff7d51: a stack total is the unrounded value times the stack, not the
+-- rounded each times the stack (7.4c each: 20 bring 1s 48c, not 1s 40c).
+T.test("Tooltip: a stack's total isn't rounded from each", function()
+  fresh()
+  local id = 72631
+  S.items[id] = { name = "Test Fluff", stack = 20, sell = 1 }
+  market()[id] = { m = 7, a = 7.4, q = 500, t = time() }
+  local tt = tip()
+  ns.TooltipLinesFor(tt, id, "details", 20)
+  local avg = line(tt, "Average of the cheapest 20")
+  T.ok(avg and has(avg[2], ns.Money(148)), "20 x 7.4c = 1s 48c")
+end)
+
+-- Codex review of eff7d51: a recipe is valued by its own materials (not another route to
+-- the same item), and found though its item spells the name differently.
+T.test("Tooltip: a recipe is valued by what it uses, found by its name in any spelling", function()
+  fresh()
+  local CLOAK, CHEAP, DEAR, PATTERN = 72641, 72642, 72643, 72644
+  S.items[CLOAK] = { name = "Test Cape", sell = 100 }
+  S.items[CHEAP] = { name = "Test Scrap", stack = 20 }
+  S.items[DEAR] = { name = "Test Silk", stack = 20 }
+  S.items[PATTERN] = { name = "Pattern: Test Cape - Fancy", classID = 9 }
+  ns.db.chars.x = { name = "Crafter Person", profs = { Tailoring = { rank = 100, recipes = {
+    [5] = { n = "Test Cape", out = CLOAK, oq = 1, r = { { CHEAP, 1 } } } } } } }
+  ns.db.recipeBook = ns.db.recipeBook or {}
+  ns.db.recipeBook.Leatherworking = { [6] = { n = "Test Cape, Fancy", out = CLOAK, oq = 1, r = { { DEAR, 1 } } } }
+  market()[CLOAK] = { m = 1000, q = 5, t = time() }
+  market()[CHEAP] = { m = 10, q = 50, t = time() }
+  market()[DEAR] = { m = 2000, q = 50, t = time() }
+  ns.db.vendorSell[CLOAK] = 100
+  ns:InvalidateValues(true)
+  local oldInstant = rawget(_G, "GetItemInfoInstant")
+  _G.GetItemInfoInstant = function(id)
+    local i = S.items[id]
+    if i then return id, "", "", "", 0, i.classID or 15, 0 end
+  end
+  local ok, err = pcall(function()
+    local tt = tip()
+    ns.TooltipLinesFor(tt, PATTERN)
+    local makes = line(tt, "Each craft makes")
+    local q = ns:CraftQuote(CLOAK, nil, nil, false, { r = { { DEAR, 1 } }, oq = 1 })
+    T.ok(q and q.profit < 0, "the fancy cape loses money")
+    T.ok(makes and has(makes[2], "-" .. ns.Money(-q.profit)), "the recipe's own loss, not the cheap route's profit")
+    T.eq(line(tt, "pays for itself"), nil, "a losing recipe never pays for itself")
+  end)
+  _G.GetItemInfoInstant = oldInstant
+  ns.db.recipeBook.Leatherworking = nil
+  assert(ok, err)
+end)

@@ -8,7 +8,7 @@ local clock = debugprofilestop or function() return GetTime() * 1000 end
 -- "Worth to you" lists only the best few ways.
 -- The item on GameTooltip right now, and whether its full lines are already there
 -- (compact mode: pressing Shift adds them to the tooltip that's showing).
-local shownID, shownFull, shownCopyPrice
+local shownID, shownFull, shownCopyPrice, shownWidth
 local debugLinks = {}   -- tooltip links already shown in debug
 
 -- Price history while Ctrl is held (ForeverForge has the same; owner, October 3):
@@ -40,11 +40,11 @@ local function historyLines(tt, id)
     local text, r, g, b = "steady", 0.7, 0.7, 0.7
     if change >= 0.1 then text, r, g, b = ("rising, %d%% up"):format(change * 100 + 0.5), 0.5, 0.83, 0.61
     elseif change <= -0.1 then text, r, g, b = ("falling, %d%% down"):format(-change * 100 + 0.5), 1, 0.5, 0.4 end
-    ns:AddTooltipDoubleLine(tt, "  heading", text, 0.7, 0.7, 0.7, r, g, b)
+    ns:AddTooltipDoubleLine(tt, "  trend", text, 0.7, 0.7, 0.7, r, g, b)
   end
+  -- (The usual price is in the short part above: Frank's screenshot, November 29.)
   local stats = ns.PriceStats and ns:PriceStats(id, "month")
   if stats then
-    ns:AddTooltipDoubleLine(tt, "  usual this month", ns.Money(stats.usual), 0.7, 0.7, 0.7, 1, 1, 1)
     if stats.listed then
       ns:AddTooltipDoubleLine(tt, "  usually listed", tostring(math.floor(stats.listed + 0.5)), 0.7, 0.7, 0.7, 1, 1, 1)
     end
@@ -195,10 +195,10 @@ local function listLines(tt, id, s)
   if not order then return end
   ns:AddTooltipLine(tt, ns.LocalizeText("Used to craft (%d):"):format(total), 1, 0.82, 0)
   for i, p in ipairs(order) do
-    if i > 5 then ns:AddTooltipLine(tt, ns.LocalizeText("  and %d more professions"):format(#order - 5), 0.6, 0.6, 0.6); break end
+    if i > 4 then ns:AddTooltipLine(tt, ns.LocalizeText("  and %d more professions"):format(#order - 4), 0.6, 0.6, 0.6); break end
     ns:AddTooltipLine(tt, "  " .. p.prof, ORANGE[1], ORANGE[2], ORANGE[3])
     for j, c in ipairs(p.crafts) do
-      if j > 10 then ns:AddTooltipLine(tt, ns.LocalizeText("   - and %d more"):format(#p.crafts - 10), 0.6, 0.6, 0.6); break end
+      if j > 6 then ns:AddTooltipLine(tt, ns.LocalizeText("   - and %d more"):format(#p.crafts - 6), 0.6, 0.6, 0.6); break end
       local mine = ns.KnowsRecipe and ns:KnowsRecipe(p.prof, c.rid)
       local skill = c.skill and (" |cff999999(%d)|r"):format(c.skill) or ""
       if mine then ns:AddTooltipLine(tt, "   - " .. (c.n or "?") .. skill, 0.5, 0.83, 0.61)
@@ -234,11 +234,78 @@ local function stackOf(tt, id, copyPrice)
   end
   return 1
 end
--- One amount for each, and for the stack too when there is one.
-local function both(each, n)
-  each = math.floor(each + 0.5)
-  if n > 1 then return ns.Money(each) .. "     " .. ns.Money(each * n) end
-  return ns.Money(each)
+---------------------------------------------------------------------------
+-- Lining up the columns (Frank, November 29: "figure out a way to line up the costs on the
+-- right"). The lines are gathered first (buffer below), then written: the stack amounts are
+-- right-aligned by the tooltip, and each "each" amount is padded with spaces to the width
+-- of the widest stack amount, so the each column lines up too (to about a space's width).
+---------------------------------------------------------------------------
+local measureFS
+local function textWidth(text)
+  if not measureFS then
+    measureFS = UIParent and UIParent.CreateFontString and UIParent:CreateFontString(nil, "OVERLAY", "GameTooltipText")
+    if not measureFS then return 0 end
+    if measureFS.Hide then measureFS:Hide() end
+  end
+  local ref = _G.GameTooltipTextRight2 or _G.GameTooltipTextRight1
+  if ref and ref.GetFont and measureFS.SetFont then
+    local font, size, flags = ref:GetFont()
+    if font then measureFS:SetFont(font, size, flags) end
+  end
+  measureFS:SetText(text)
+  return tonumber(measureFS:GetStringWidth()) or 0
+end
+local function spaces(px)
+  local w = (textWidth("a" .. string.rep(" ", 20) .. "a") - textWidth("aa")) / 20
+  if not w or w <= 0 then w = 3 end
+  return string.rep(" ", math.max(1, math.floor(px / w + 0.5)))
+end
+local COL_GAP = 14   -- pixels between the each and stack columns
+
+-- Gathers the tooltip's lines: AddLine and AddDoubleLine as a tooltip has them (so every
+-- helper can write to it), plus Money rows (each and stack) and the Auction house header.
+local function newBuffer(real)
+  local b = { rows = {} }
+  function b:AddLine(text, r, g, bl, wrap) self.rows[#self.rows + 1] = { text = text, r = r, g = g, b = bl, wrap = wrap } end
+  function b:AddDoubleLine(l, rt, lr, lg, lb, rr, rg, rb)
+    self.rows[#self.rows + 1] = { text = l, right = rt, r = lr, g = lg, b = lb, rr = rr, rg = rg, rb = rb }
+  end
+  function b:NumLines() return #self.rows end
+  function b:GetItem() if real.GetItem then return real:GetItem() end end
+  -- each: one item's value (unrounded); n: how many in the stack.
+  function b:Money(left, each, n, lr, lg, lb)
+    local row = { text = ns.LocalizeDisplayText(left), r = lr, g = lg, b = lb, rr = 1, rg = 1, rb = 1 }
+    row.each = ns.LocalizeDisplayText(ns.Money(math.floor(each + 0.5)))
+    if n > 1 then row.stack = ns.LocalizeDisplayText(ns.Money(math.floor(each * n + 0.5))) end
+    self.rows[#self.rows + 1] = row
+  end
+  function b:Header(left, n, lr, lg, lb)
+    local row = { text = ns.LocalizeDisplayText(left), r = lr, g = lg, b = lb, rr = 0.6, rg = 0.6, rb = 0.6 }
+    if n > 1 then row.each, row.stack = ns.LocalizeText("each"), ns.LocalizeText("stack of %d"):format(n) else row.right = "" end
+    self.rows[#self.rows + 1] = row
+  end
+  -- Writes it all to the real tooltip. width: the stack column's width so far on this
+  -- tooltip (the details line up with the short part above them). Returns the width used.
+  function b:Flush(width)
+    width = width or 0
+    for _, row in ipairs(self.rows) do
+      if row.stack then width = math.max(width, textWidth(row.stack)) end
+    end
+    for _, row in ipairs(self.rows) do
+      if row.stack then
+        local pad = spaces(width - textWidth(row.stack) + COL_GAP)
+        real:AddDoubleLine(row.text, row.each .. pad .. row.stack, row.r, row.g, row.b, row.rr, row.rg, row.rb)
+      elseif row.each then
+        real:AddDoubleLine(row.text, row.each, row.r, row.g, row.b, row.rr, row.rg, row.rb)
+      elseif row.right then
+        real:AddDoubleLine(row.text, row.right, row.r, row.g, row.b, row.rr, row.rg, row.rb)
+      else
+        real:AddLine(row.text, row.r, row.g, row.b, row.wrap)
+      end
+    end
+    return width
+  end
+  return b
 end
 -- Today's cheapest against the usual price: a word when it's clearly off.
 local function priceTag(now, usual)
@@ -260,52 +327,59 @@ local function firstName(c, key) return ((c and c.name) or key or "?"):match("^(
 -- characters knows it, who could learn it, what each craft makes and how many crafts pay
 -- back the recipe.
 ---------------------------------------------------------------------------
-local RECIPE_PREFIXES = { "Formula", "Pattern", "Recipe", "Plans", "Schematic", "Manual", "Design", "Technique" }
+-- Names are compared without case, spaces or punctuation ("Transmute Iron to Gold" in the
+-- item, "Transmute: Iron to Gold" in Forever's data; Codex review of eff7d51).
+local function nameKey(name) return (name:lower():gsub("[%p%s]", "")) end
 local recipeNames, recipeNamesAt = nil, 0
 local function recipesByName()
   if recipeNames and GetTime() - recipeNamesAt < 60 then return recipeNames end
   local idx = {}
-  local function add(name, prof, out, skill)
+  -- r and oq: the recipe's own materials and output, so a recipe is valued as itself and
+  -- not by another route to the same item (Codex review of eff7d51: Gold Bar).
+  local function add(name, prof, out, skill, r, oq)
     if type(name) ~= "string" or not prof then return end
-    local k = name:lower()
+    local k = nameKey(name)
     local e = idx[k]
-    if not e then idx[k] = { prof = prof, out = out, skill = skill }
-    else e.out, e.skill = e.out or out, e.skill or skill end
+    if not e then idx[k] = { name = name, prof = prof, out = out, skill = skill, r = r, oq = oq }
+    else e.out, e.skill, e.r, e.oq = e.out or out, e.skill or skill, e.r or r, e.oq or oq end
   end
+  -- Recipes seen in game first (in the player's language), then Forever's data.
   for prof, book in pairs(ns.db.recipeBook or {}) do
-    for _, r in pairs(book) do add(r.n, prof, r.out) end
+    for _, r in pairs(book) do add(r.n, prof, r.out, nil, r.r, r.oq) end
   end
-  for _, c in ipairs(ns.FOREVER_CRAFTS or {}) do add(c.n, c.prof, c.out, c.learn or c.skill) end
+  for _, c in ipairs(ns.FOREVER_CRAFTS or {}) do
+    add(c.n, c.prof, c.out, c.learn or c.skill, c.r, ((c.low or 1) + (c.high or c.low or 1)) / 2)
+  end
   recipeNames, recipeNamesAt = idx, GetTime()
   return idx
 end
--- The recipe a recipe item teaches: its name and { prof, out, skill } (skill may be nil).
+-- The recipe a recipe item teaches: its name and { name, prof, out, skill, r, oq }. Recipe
+-- items are found by the game's item class (an ID); the name after the first colon is then
+-- the recipe's in any language ("Pattern: ...", "配方：...").
 local function recipeTaught(id)
-  local ok, _, _, _, _, _, classID = pcall(instant, id)
+  local info = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant   -- (looked up now: tests)
+  if not info then return end
+  local ok, _, _, _, _, _, classID = pcall(info, id)
   local recipeClass = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
   if not ok or classID ~= recipeClass then return end
-  local name = ns.ItemName(id)
+  local name = ns.Readable(ns.ItemName(id))
   if not name then return end
-  for _, p in ipairs(RECIPE_PREFIXES) do
-    local rest = name:match("^" .. p .. ":%s*(.+)$")
-    if rest then
-      local e = recipesByName()[rest:lower()]
-      if e then return rest, e end
-      return
-    end
-  end
+  local rest = name:match("^[^:]-:%s*(.+)$") or name:match("^.-：%s*(.+)$")
+  if not rest then return end
+  local e = recipesByName()[nameKey(rest)]
+  if e then return e.name, e end
 end
 -- Your characters (this auction house's) who know it, and who have the profession and the
 -- skill to learn it ("Name (skill)"); skill nil = any with the profession.
 local function recipeOwners(prof, recipeName, skill)
-  local k = recipeName:lower()
+  local k = nameKey(recipeName)
   local know, can = {}, {}
   for key, c in pairs(ns.db.chars or {}) do
     local p = c.profs and c.profs[prof]
     if p and ns:SameMarketChar(key) then
       local has = false
       for _, r in pairs(p.recipes or {}) do
-        if type(r) == "table" and type(r.n) == "string" and r.n:lower() == k then has = true; break end
+        if type(r) == "table" and type(r.n) == "string" and nameKey(r.n) == k then has = true; break end
       end
       if has then know[#know + 1] = firstName(c, key)
       elseif not skill or (p.rank or 0) >= skill then
@@ -322,7 +396,9 @@ local function recipeLines(tt, id)
   local know, can = recipeOwners(e.prof, name, e.skill)
   if #know > 0 then ns:AddTooltipDoubleLine(tt, "You know it", table.concat(know, ", "), LR, LG, LB, 0.5, 0.83, 0.61) end
   if #can > 0 then ns:AddTooltipDoubleLine(tt, "Can learn", table.concat(can, ", "), LR, LG, LB, 1, 1, 1) end
-  local q = e.out and ns.CraftQuote and ns:CraftQuote(e.out)
+  -- (This recipe's own materials when known, not another route to the same item.)
+  local q = e.out and ns.CraftQuote and ns:CraftQuote(e.out, nil, nil, false,
+    e.r and { r = e.r, oq = e.oq or 1, prof = e.prof } or nil)
   if q and q.profit then
     ns:AddTooltipDoubleLine(tt, ns.LocalizeText("Each craft makes") .. " |cff999999(" .. (ns.ItemName(e.out) or "?") .. ")|r",
       signed(q.profit * q.oq), LR, LG, LB, 1, 1, 1)
@@ -347,9 +423,10 @@ end
 ---------------------------------------------------------------------------
 -- part: nil for a new tooltip, "details" when Shift is pressed on one showing.
 -- copyPrice: what a vendor pays for this copy (ns.TooltipSellPrice), if the game said.
-local function addLines(tt, id, part, copyPrice)
+local function addLines(realTT, id, part, copyPrice)
   local s = ns.db and ns.db.settings
   if not id or not s or not s.tooltip then return end
+  local tt = newBuffer(realTT)   -- (written to realTT at the end, columns lined up)
   -- Each section's time, in /fl perf as "Tooltip: ..." (Frank's AN30, November 17: one freeze
   -- was 468 ms in our tooltip lines); a freeze names the slowest section and the item.
   if ns.NoteTipItem then ns.NoteTipItem(id) end
@@ -373,16 +450,15 @@ local function addLines(tt, id, part, copyPrice)
   end
   ns:RememberItem(id)
   local addingDetails = part == "details"
-  if tt == GameTooltip then
+  if realTT == GameTooltip then
     if addingDetails then copyPrice = shownCopyPrice else shownCopyPrice = copyPrice end
   end
   local function on(key) return s[key] ~= false end
   local shift = IsShiftKeyDown and IsShiftKeyDown()
   local details = addingDetails or s.tipMode == "all" or shift
   if shift and not addingDetails then ns.db.tipShiftUses = (ns.db.tipShiftUses or 0) + 1 end
-  if tt == GameTooltip then shownID, shownFull = id, details end
-  local n = stackOf(tt, id, copyPrice)
-  local linesBefore = tt.NumLines and tt:NumLines() or 0
+  if realTT == GameTooltip then shownID, shownFull = id, details end
+  local n = stackOf(realTT, id, copyPrice)
 
   local price, src, t, rec = ns:GetPrice(id)
   local own = rec and rec.m and not rec.none and not ns.EXTERNAL_NAMES[src or ""]
@@ -403,6 +479,17 @@ local function addLines(tt, id, part, copyPrice)
     if onUsual(o) then return (o.label or "") .. ns.LocalizeText(", usual price") end
     return o.label
   end
+  -- The short part names the way in a word or two (Frank's screenshot, November 29: the
+  -- full label made the tooltip twice as wide); the details keep the full wording.
+  local function shortLabel(o)
+    if not o then return end
+    local w
+    if o.kind == "ah" then w = ns.LocalizeText(onUsual(o) and "auction house, usual price" or "auction house")
+    elseif o.kind == "vendor" then w = ns.LocalizeText(o.vendorInstead and "vendor, deposit risk" or "vendor")
+    elseif o.kind == "disenchant" then w = ns.LocalizeText("disenchant")
+    else w = o.step and ns.LocalizeDisplayText(o.step) or label(o) end
+    return w
+  end
   local stats = on("tipPrice") and ns.PriceStats and ns:PriceStats(id, "month")
   local usual = stats and stats.points >= 3 and stats.usual or nil
   local quote = on("tipWorth") and s.worthCraft ~= false and ns.CraftQuote and ns:CraftQuote(id, nil, usual or (own and rec.m) or nil)
@@ -417,7 +504,7 @@ local function addLines(tt, id, part, copyPrice)
     -- November 13). Bound and usable are read from the game's lines before ours go on.
     if on("tipSell") and ns.AddSellLines and ns.ItemCount(id) > 0 then
       local bound, usable
-      if ns.SellTooltipFlags then bound, usable = ns.SellTooltipFlags(tt) end
+      if ns.SellTooltipFlags then bound, usable = ns.SellTooltipFlags(realTT) end
       local ok, err = pcall(ns.AddSellLines, ns, tt, id, bound, usable, copyPrice)
       if not ok then
         ns:Debug("Sell suggestion skipped for", id, err)
@@ -437,12 +524,11 @@ local function addLines(tt, id, part, copyPrice)
 
     -- Auction house: today's cheapest (and how long ago), and the usual price.
     if on("tipPrice") and (price or (rec and rec.none) or usual) then
-      ns:AddTooltipDoubleLine(tt, "Auction house", n > 1 and ("|cff999999" .. ns.LocalizeText("each     stack of %d"):format(n) .. "|r") or "",
-        LR, LG, LB, 1, 1, 1)
+      tt:Header("Auction house", n, LR, LG, LB)
       local age = t and ns.Age(t) or ""
       age = age ~= "" and (" |cff999999" .. age .. "|r") or ""
       if own then
-        ns:AddTooltipDoubleLine(tt, ns.LocalizeText("  Cheapest") .. age .. priceTag(rec.m, usual), both(rec.m, n), 0.85, 0.85, 0.85, 1, 1, 1)
+        tt:Money(ns.LocalizeText("  Cheapest") .. age .. priceTag(rec.m, usual), rec.m, n, 0.85, 0.85, 0.85)
       elseif rec and rec.none then
         ns:AddTooltipDoubleLine(tt, "  Cheapest", ns.LocalizeText("none listed") .. " |cff999999" .. ns.Age(rec.t) .. "|r", 0.85, 0.85, 0.85, 0.7, 0.7, 0.7)
       elseif price then
@@ -452,14 +538,15 @@ local function addLines(tt, id, part, copyPrice)
           local p = ns.AHledgerInfo(id)
           if p and p.snapshot then from = ns.LocalizeText("AHledger, packaged copy") end
         end
-        ns:AddTooltipDoubleLine(tt, ns.LocalizeText("  Price (%s)"):format(from) .. age, both(price, n), 0.85, 0.85, 0.85, 1, 1, 1)
+        tt:Money(ns.LocalizeText("  Price (%s)"):format(from) .. age, price, n, 0.85, 0.85, 0.85)
       end
       if usual then
-        ns:AddTooltipDoubleLine(tt, "  Usual this month", both(usual, n), 0.85, 0.85, 0.85, 1, 1, 1)
+        tt:Money("  Usual this month", usual, n, 0.85, 0.85, 0.85)
       end
       -- Gear with random stats: the price of this exact version ("of the Eagle").
       if tt.GetItem then
         local _, link = tt:GetItem()
+        link = ns.Readable(link)   -- (a hidden link: no version, and nothing to log; Codex review)
         local suffix = link and ns:VersionOfLink(id, link)
         if suffix then
           ns:LearnVersionName(id, suffix, link)
@@ -484,9 +571,8 @@ local function addLines(tt, id, part, copyPrice)
 
     -- Worth to you: the best way only; the others with Shift.
     if best and on("tipWorth") then
-      local how = label(options[1])
-      ns:AddTooltipDoubleLine(tt, ns.LocalizeText("Worth to you") .. (how and (" |cff999999(" .. how .. ")|r") or ""), both(best, n),
-        LR, LG, LB, 1, 1, 1)
+      local how = shortLabel(options[1])
+      tt:Money(ns.LocalizeText("Worth to you") .. (how and (" |cff999999(" .. how .. ")|r") or ""), best, n, LR, LG, LB)
     end
     -- Craft it: what one of your characters makes on each craft, after buying the materials.
     if quote then
@@ -508,8 +594,8 @@ local function addLines(tt, id, part, copyPrice)
     if own and on("tipPrice") then
       if rec.a and rec.a ~= rec.m then
         -- With 20 or fewer listed it's the average of all of them, so say so (Magic, October 3).
-        ns:AddTooltipDoubleLine(tt, (rec.q and rec.q <= 20) and ns.LocalizeText("  Average of all %d"):format(rec.q) or "  Average of the cheapest 20",
-          both(rec.a, n), 0.7, 0.7, 0.7, 1, 1, 1)
+        tt:Money((rec.q and rec.q <= 20) and ns.LocalizeText("  Average of all %d"):format(rec.q) or "  Average of the cheapest 20",
+          rec.a, n, 0.7, 0.7, 0.7)
       end
       if rec.q then ns:AddTooltipDoubleLine(tt, "  Listed now", tostring(rec.q), 0.7, 0.7, 0.7, 1, 1, 1) end
     end
@@ -522,6 +608,7 @@ local function addLines(tt, id, part, copyPrice)
     -- An auction house group of gear ("Items in this group may vary"): the cheapest versions.
     if on("tipPrice") and rec and rec.sx and tt.GetItem then
       local _, link = tt:GetItem()
+      link = ns.Readable(link)
       if not (link and ns:VersionOfLink(id, link)) then
         local list = {}
         for sx, m, q in rec.sx:gmatch("(%-?%d+):(%d+):(%d+)") do
@@ -566,7 +653,7 @@ local function addLines(tt, id, part, copyPrice)
           ns:AddTooltipLine(tt, ns.LocalizeText("  and %d more ways"):format(#options - limit), 0.5, 0.5, 0.5)
           break
         end
-        ns:AddTooltipDoubleLine(tt, "  " .. (label(options[i]) or "?"), both(options[i].value, n), 0.7, 0.7, 0.7, 0.7, 0.7, 0.7)
+        tt:Money("  " .. (label(options[i]) or "?"), options[i].value, n, 0.7, 0.7, 0.7)
       end
     end
     -- What Craft it is made of.
@@ -597,11 +684,14 @@ local function addLines(tt, id, part, copyPrice)
   if (src == "AHledger" and on("tipPrice")) or usedAHledger() then credit() end
   -- The hint: what Shift and the click show, until Shift has been used a few times (Frank,
   -- November 29: "hidden once you've used Shift a few times").
-  if not details and (tt.NumLines and tt:NumLines() or 1) > linesBefore and (ns.db.tipShiftUses or 0) < 5 then
+  if not details and tt:NumLines() > 0 and (ns.db.tipShiftUses or 0) < 5 then
     local text = ns.LocalizeText("Shift for details")
     if on("priceWindow") and price then text = text .. ", " .. ns:PriceClickName() .. ns.LocalizeText(" for a price graph") end
     ns:AddTooltipLine(tt, text, 0.5, 0.5, 0.5, true)
   end
+  -- Written out, the details lined up with the short part already on the tooltip.
+  local width = tt:Flush(addingDetails and realTT == GameTooltip and shownWidth or 0)
+  if realTT == GameTooltip then shownWidth = width end
   lap("hints")
 end
 
