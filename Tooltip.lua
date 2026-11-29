@@ -615,7 +615,7 @@ else
     addLines(tt, ns.ItemIDFromLink(link))
   end
   GameTooltip:HookScript("OnTooltipSetItem", hook)
-  ItemRefTooltip:HookScript("OnTooltipSetItem", hook)
+  if ItemRefTooltip then ItemRefTooltip:HookScript("OnTooltipSetItem", hook) end
 end
 
 addLines = ns.Timed("Tooltip lines", addLines)   -- for /fl perf
