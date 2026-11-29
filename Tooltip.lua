@@ -404,10 +404,24 @@ local function recipeOwners(prof, recipeName, skill)
   table.sort(know); table.sort(can)
   return know, can
 end
+-- The skill a recipe item needs when Forever's data has none (recipes that make no item,
+-- such as enchants): Classic's, by the recipe item's ID (Frank's screenshot, November 29:
+-- Enchant Cloak - Greater Resistance, 265, listed Enchanting 2 under Can learn).
+local classicSkill, classicFrom
+local function skillToLearn(id, e)
+  if e.skill then return e.skill end
+  if not classicSkill or classicFrom ~= ns.CLASSIC_RECIPES then
+    classicSkill, classicFrom = {}, ns.CLASSIC_RECIPES
+    for _, r in pairs(ns.CLASSIC_RECIPES or {}) do
+      if type(r) == "table" and r.item and r.skill then classicSkill[r.item] = r.skill end
+    end
+  end
+  return classicSkill[id]
+end
 local function recipeLines(tt, id)
   local name, e = recipeTaught(id)
   if not name then return end
-  local know, can = recipeOwners(e.prof, name, e.skill)
+  local know, can = recipeOwners(e.prof, name, skillToLearn(id, e))
   if #know > 0 then ns:AddTooltipDoubleLine(tt, "You know it", table.concat(know, ", "), LR, LG, LB, 0.5, 0.83, 0.61) end
   if #can > 0 then ns:AddTooltipDoubleLine(tt, "Can learn", table.concat(can, ", "), LR, LG, LB, 1, 1, 1) end
   -- (This recipe's own materials when known, not another route to the same item.)

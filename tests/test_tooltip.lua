@@ -144,6 +144,36 @@ T.test("Tooltip: a recipe is valued by what it uses, found by its name in any sp
   assert(ok, err)
 end)
 
+-- Frank's screenshot, November 29: a 265 enchanting formula listed a character at
+-- Enchanting 2 under Can learn. Recipes that make no item take Classic's skill by item ID.
+T.test("Tooltip: Can learn leaves out characters without the skill", function()
+  fresh()
+  local FORMULA = 72661
+  S.items[FORMULA] = { name = "Formula: Enchant Test - Greater Thing", classID = 9 }
+  ns.db.chars.low = { name = "Novice Person", profs = { Enchanting = { rank = 2, recipes = {} } } }
+  ns.db.chars.high = { name = "Expert Person", profs = { Enchanting = { rank = 300, recipes = {} } } }
+  ns.db.recipeBook = ns.db.recipeBook or {}
+  ns.db.recipeBook.Enchanting = { [7] = { n = "Enchant Test - Greater Thing" } }
+  local oldClassic = ns.CLASSIC_RECIPES
+  ns.CLASSIC_RECIPES = { ["enchant test - greater thing"] = { item = FORMULA, skill = 265 } }
+  local oldInstant = rawget(_G, "GetItemInfoInstant")
+  _G.GetItemInfoInstant = function(id)
+    local i = S.items[id]
+    if i then return id, "", "", "", 0, i.classID or 15, 0 end
+  end
+  local ok, err = pcall(function()
+    local tt = tip()
+    ns.TooltipLinesFor(tt, FORMULA)
+    local can = line(tt, "Can learn")
+    T.ok(can and has(can[2], "Expert"), "the one with the skill")
+    T.ok(can and not has(can[2], "Novice"), "not the one at 2")
+  end)
+  _G.GetItemInfoInstant = oldInstant
+  ns.CLASSIC_RECIPES = oldClassic
+  ns.db.recipeBook.Enchanting = nil
+  assert(ok, err)
+end)
+
 -- Codex review of f54a338: when Shift's details have a wider stack amount, the short rows
 -- above are padded again, so the each column stays lined up.
 T.test("Tooltip: wider details pad the short rows again", function()
