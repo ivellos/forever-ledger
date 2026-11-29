@@ -208,14 +208,40 @@ T.test("A message that stops arriving is forgotten", function()
   T.eq(ns.db.prices.Nowhere, nil)
 end)
 
-T.test("The sync chat filter doesn't look at hidden system text", function()
+-- Runs the timers one at a time; returns the chat filter if one was in place meanwhile.
+local function filterWhileSending()
+  local seen = S.chatFilters[1]
+  local n = 0
+  while #S.timers > 0 and n < 100000 do
+    table.remove(S.timers, 1)()
+    n = n + 1
+    seen = seen or S.chatFilters[1]
+  end
+  return seen
+end
+
+T.test("The sync chat filter is there only just after a whisper, and skips hidden text", function()
+  setup(false)
+  local filter = filterWhileSending()
+  T.ok(filter, "a filter while sending")
+  T.eq(#S.chatFilters, 0, "gone once the sending is over (Frank's BugSack, November 29)")
   local asked
   issecretvalue = function(v) asked = v; return true end
-  local filter = S.chatFilters[1]
-  T.ok(filter, "a filter")
   T.eq(filter(nil, nil, "hidden"), false)
   issecretvalue = nil
   T.eq(asked, "hidden")
+  sent = {}
+  ns:SyncCommand("unpair")
+end)
+
+T.test("No sync chat filter in an instance", function()
+  local was = IsInInstance
+  IsInInstance = function() return true end
+  setup(false)
+  T.eq(filterWhileSending(), nil)
+  IsInInstance = was
+  sent = {}
+  ns:SyncCommand("unpair")
 end)
 
 T.test("Linking needs a whole name that isn't this character, and unlinking clears it", function()

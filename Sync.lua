@@ -29,6 +29,7 @@ local queue, sending = {}, false
 local incoming = {}          -- [sender .. id] = { parts, n, got, t }
 local partnerOnline = false
 local lastSentTo             -- when a message was last sent, for hiding "no player named" errors
+local armFilter              -- (below: the chat filter, only for a few seconds after a whisper)
 local test                   -- running /fl sync test
 local ping                   -- running /fl sync ping: { name, ok, failed }
 local counter = 0
@@ -92,6 +93,7 @@ local function pump()
   if m.urgent then front = front - 1 end
   local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, m.text, "WHISPER", m.to)
   lastSentTo = GetTime()
+  armFilter()
   local sent = ok and (result == nil or result == true or result == 0)
   if not sent then
     table.insert(queue, 1, m)
@@ -166,8 +168,33 @@ local function failed()
   end
 end
 
-if ChatFrame_AddMessageEventFilter then
-  ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", function(_, _, msg) return notFound(msg) end)
+-- The filter that hides that message is only in place for a few seconds after each whisper.
+-- A chat filter runs inside the chat window's own code, and once it has run, the rest of
+-- that code counts as Forever Ledger's: on a hidden system message (players' names are
+-- hidden from addons now) the chat window then failed with "attempt to perform string
+-- conversion on a secret string value (execution tainted by 'ForeverLedger')" (Frank's
+-- BugSack, November 29, 33 times). Never in an instance or a fight, where more is hidden;
+-- there the message shows, and the event below still stops the sending.
+local FILTER_SECONDS = 6
+local filterOn, filterGen = false, 0
+local function chatFilter(_, _, msg) return notFound(msg) end
+local function filterOff()
+  if filterOn and ChatFrame_RemoveMessageEventFilter then
+    ChatFrame_RemoveMessageEventFilter("CHAT_MSG_SYSTEM", chatFilter)
+  end
+  filterOn = false
+end
+armFilter = function()
+  if not (ChatFrame_AddMessageEventFilter and ChatFrame_RemoveMessageEventFilter) then return end
+  local inside = IsInInstance and IsInInstance()
+  if inside or (InCombatLockdown and InCombatLockdown()) then filterOff(); return end
+  if not filterOn then
+    ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", chatFilter)
+    filterOn = true
+  end
+  filterGen = filterGen + 1
+  local gen = filterGen
+  C_Timer.After(FILTER_SECONDS, function() if gen == filterGen then filterOff() end end)
 end
 ns:On("CHAT_MSG_SYSTEM", function(msg)
   if notFound(msg) and (ping or test or #queue > 0 or partnerOnline) then failed() end

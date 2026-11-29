@@ -1778,7 +1778,7 @@ function ns:ApiReport()
     -- Writs learned in game (Writs.lua): the quest's amount, the customer, the reputation.
     "C_QuestLog.GetQuestObjectives", "C_QuestLog.IsOnQuest", "GetQuestID", "C_Map.GetMapInfo",
     "C_Reputation.GetNumFactions", "C_Reputation.GetFactionDataByIndex", "GetFactionInfo", "FACTION_STANDING_INCREASED",
-    "C_ChatInfo.SendAddonMessage", "C_ChatInfo.RegisterAddonMessagePrefix", "ChatFrame_AddMessageEventFilter",
+    "C_ChatInfo.SendAddonMessage", "C_ChatInfo.RegisterAddonMessagePrefix", "ChatFrame_AddMessageEventFilter", "ChatFrame_RemoveMessageEventFilter",
     "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.ConfirmCommoditiesPurchase",
     -- Buy queue (BuyQueue.lua): buying needs these, each from a click or a mouse wheel tick.
     "C_AuctionHouse.StartCommoditiesPurchase", "C_AuctionHouse.CancelCommoditiesPurchase", "C_AuctionHouse.PlaceBid",

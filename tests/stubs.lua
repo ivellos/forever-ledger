@@ -110,6 +110,9 @@ IsLoggedIn = function() return false end
 S.timers, S.tickers = {}, {}
 S.chatFilters = {}
 function ChatFrame_AddMessageEventFilter(_, fn) S.chatFilters[#S.chatFilters + 1] = fn end
+function ChatFrame_RemoveMessageEventFilter(_, fn)
+  for i = #S.chatFilters, 1, -1 do if S.chatFilters[i] == fn then table.remove(S.chatFilters, i) end end
+end
 C_Timer = {
   After = function(_, fn) S.timers[#S.timers + 1] = fn end,
   NewTicker = function(_, fn) S.tickers[#S.tickers + 1] = fn; return { Cancel = function() end } end,

@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A trainer whose list the game partly hides is still read, and one failed read no longer stops the recipe book reading trainers until a reload.
 - Sync no longer stutters for a moment when your other account comes online after a long time apart: what changed is sent over several frames, and hours of prices are packed and taken in a day at a time.
 - When your other account went offline with two lots of prices still waiting to go, the earlier lot was never sent again. Now it is.
+- System messages that name players (hidden from addons now) could fail in the chat window with "string conversion on a secret string value (execution tainted by 'ForeverLedger')". Sync's filter for "No player named" is now in place only for a few seconds after it whispers your other account, and never in an instance or a fight.
 
 ## [0.30.0] - 2026-11-25
 
