@@ -196,6 +196,12 @@ armFilter = function()
   local gen = filterGen
   C_Timer.After(FILTER_SECONDS, function() if gen == filterGen then filterOff() end end)
 end
+-- A fight or an instance starting within those seconds takes it off at once (Codex review
+-- of 08249c8); the next whisper outside them puts it back.
+ns:On("PLAYER_REGEN_DISABLED", filterOff)
+local function offInside() if IsInInstance and IsInInstance() then filterOff() end end
+ns:On("PLAYER_ENTERING_WORLD", offInside)
+ns:On("ZONE_CHANGED_NEW_AREA", offInside)
 ns:On("CHAT_MSG_SYSTEM", function(msg)
   if notFound(msg) and (ping or test or #queue > 0 or partnerOnline) then failed() end
 end)

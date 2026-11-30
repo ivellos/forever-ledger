@@ -234,6 +234,31 @@ T.test("The sync chat filter is there only just after a whisper, and skips hidde
   ns:SyncCommand("unpair")
 end)
 
+-- Codex review of 08249c8: a fight or an instance starting while it's on takes it off.
+T.test("The sync chat filter comes off when a fight or an instance starts", function()
+  local function armed()
+    setup(false)
+    local n = 0
+    while #S.chatFilters == 0 and #S.timers > 0 and n < 100000 do
+      table.remove(S.timers, 1)(); n = n + 1
+    end
+    return #S.chatFilters > 0
+  end
+  T.ok(armed(), "on after a whisper")
+  T.fire("PLAYER_REGEN_DISABLED")
+  T.eq(#S.chatFilters, 0, "off when a fight starts")
+  T.runTimers()
+  T.ok(armed(), "on again after the next whisper")
+  local was = IsInInstance
+  IsInInstance = function() return true end
+  T.fire("PLAYER_ENTERING_WORLD", false, false)
+  T.eq(#S.chatFilters, 0, "off on entering an instance")
+  IsInInstance = was
+  T.runTimers()
+  sent = {}
+  ns:SyncCommand("unpair")
+end)
+
 T.test("No sync chat filter in an instance", function()
   local was = IsInInstance
   IsInInstance = function() return true end
