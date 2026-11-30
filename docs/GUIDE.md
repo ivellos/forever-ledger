@@ -155,7 +155,7 @@ The **Gold making** tab lists every way to make gold Forever Ledger finds, in on
 
 ## Recipes and trainers
 
-- **Profession window**: open a profession and each recipe in the game's list shows its profit per craft on the right (green makes money, red loses it, gray for recipes not learned yet, ? when a material has no price; enchants show what they cost).
+- **Profession window**: open a profession and each recipe in the game's list shows its profit per craft on the right (green makes money, red loses it, gray for recipes not learned yet, ? when a material has no price; enchants make no item, so they show cost and what their materials cost).
   - **The panel beside the window** shows the recipe you pick: what one craft brings on the auction house (after the cut and one unsold listing), from a vendor and by disenchanting, with the best one marked and counted; each material with its price and whether you buy it, get it from a vendor or make it; what a skill point costs while leveling (orange always gives one, yellow and green are estimates); how fast it sells; and **Add materials to a shopping list** for any number of crafts.
   - **Make the materials when that's cheaper** counts a material at the cheaper of buying and making it, from a recipe one of your characters knows. **Count selling to a vendor** can be turned off.
   - The game's own recipe details show **each material's price** under its name too.

@@ -81,6 +81,7 @@ T.test("Profession window: an enchant shows its cost, a missing price shows ?", 
   T.eq(q.profit, nil, "nothing to sell")
   T.eq(q.perPoint, 40 / 0.75, "yellow: the cost over a 3 in 4 chance")
   T.ok(ns.CraftRowText(q, true):find(ns.MoneyShort(40), 1, true), "the row shows the cost")
+  T.ok(ns.CraftRowText(q, true):find("cost", 1, true), "marked as a cost, not a profit")
   market()[CLOTH] = nil
   ns:InvalidateValues(true)
   local none = ns:RecipeQuote(SATCHEL)

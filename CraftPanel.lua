@@ -275,7 +275,9 @@ function ns.CraftRowText(q, learned)
     return signed(q.profit)
   end
   if q.missing then return "|cff8c8c8c?|r" end
-  if q.cost and not q.out then return "|cff9a9a9a" .. ns.MoneyShort(q.cost) .. "|r" end
+  if q.cost and not q.out then   -- makes no item: what it costs, marked so it isn't read as profit
+    return "|cff6f6f6f" .. ns.LocalizeText("cost") .. "|r |cff9a9a9a" .. ns.MoneyShort(q.cost) .. "|r"
+  end
   if q.out then return "|cff8c8c8c?|r" end   -- no price for what it makes
   return ""
 end
@@ -298,12 +300,19 @@ local function decorate(frame, elementData)
   end
   if not fs then
     -- On a small dark patch, so a long name with its count ("Heavy Runecloth Bandage
-    -- [330]", Frank's screenshot) runs under it instead of through it.
-    fs = frame:CreateFontString(nil, "OVERLAY", nil, 7)
+    -- [330]", Frank's screenshot) runs under it instead of through it. Both sit on a
+    -- child frame: a texture never covers text in its own frame's layer (the row's name
+    -- is OVERLAY text), but a child frame draws above all of the row. The child takes no
+    -- mouse, so clicks still reach the row.
+    local holder = CreateFrame("Frame", nil, frame)
+    holder:SetAllPoints(frame)
+    holder:SetFrameLevel(frame:GetFrameLevel() + 3)
+    if holder.EnableMouse then holder:EnableMouse(false) end
+    fs = holder:CreateFontString(nil, "OVERLAY")
     T:Font(fs, 11)
-    fs:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
+    fs:SetPoint("RIGHT", holder, "RIGHT", -6, 0)
     fs:SetJustifyH("RIGHT")
-    fs.bg = frame:CreateTexture(nil, "OVERLAY", nil, 6)
+    fs.bg = holder:CreateTexture(nil, "BACKGROUND")
     fs.bg:SetColorTexture(0.07, 0.06, 0.05, 0.92)
     fs.bg:SetPoint("TOPLEFT", fs, "TOPLEFT", -5, 2)
     fs.bg:SetPoint("BOTTOMRIGHT", fs, "BOTTOMRIGHT", 3, -2)
