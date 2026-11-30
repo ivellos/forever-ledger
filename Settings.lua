@@ -259,7 +259,7 @@ local PAGES = {
     rows = {
       { sub = "Crafting profits" },
       { key = "craftPanel", label = "Panel beside the profession window", kind = "check", after = function() if ns.RefreshCraftPanel then ns:RefreshCraftPanel() end end,
-        help = "The selected recipe's profit, what it brings on the auction house, from a vendor or disenchanted, its materials and what a skill point costs; and a Most profit list. The x on the panel hides it too, and the Profits button brings it back." },
+        help = "The selected recipe's profit, what it brings on the auction house, from a vendor or disenchanted, its materials and what a skill point costs; and a Most profit list. The coin tab beside the window shows or hides it too." },
       { key = "craftRows", label = "Profit on each recipe in the list", kind = "check", after = function() if ns.RedrawCraftRows then ns.RedrawCraftRows() end end,
         help = "The profit per craft at the right of each recipe in the game's list: green makes money, red loses it, gray for recipes not learned yet, ? when a material has no price. Enchants show what they cost." },
       { key = "craftMakeMats", label = "Make the materials when that's cheaper", kind = "check", after = function() if ns.RedrawCraftRows then ns.RedrawCraftRows(); ns:RefreshCraftPanel() end end,

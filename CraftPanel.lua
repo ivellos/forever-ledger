@@ -550,6 +550,7 @@ end
 local function hideTip() GameTooltip:Hide() end
 
 local refresh, refreshList, showView
+local tab, tabSlot, openPanel, closePanel, dockBar   -- the shared tab strip (further down)
 
 local function makeTile(parent, label)
   local t = CreateFrame("Frame", nil, parent)
@@ -1057,14 +1058,9 @@ local function buildPanel()
   f.recipeTab:SetPoint("LEFT", 4, 0)
   f.listTab = T:Tab(strip, ns.LocalizeText("Most profit"), function() showView("list") end)
   f.listTab:SetPoint("LEFT", f.recipeTab, "RIGHT", 0, 0)
-  f.close = T:Button(strip, "x", 22, function()
-    ns.db.settings.craftPanel = false
-    f:Hide()
-    ns:Print("The crafting profits panel is hidden. The Profits button at the profession window's top right brings it back.")
-    if ns.UpdateCraftButton then ns.UpdateCraftButton() end
-  end, 22)
+  f.close = T:Button(strip, "x", 22, function() closePanel(true) end, 22)
   f.close:SetPoint("RIGHT", -3, 0)
-  f.close:HookScript("OnEnter", function(self) tip(self, "Hide the panel", "The Profits button at the profession window's top right brings it back.") end)
+  f.close:HookScript("OnEnter", function(self) tip(self, "Hide the panel", "The coin tab beside the profession window brings it back.") end)
   f.close:HookScript("OnLeave", hideTip)
   T:DecorateWindow(f, nil, strip)
   f.recipeView = buildRecipeView(f)
@@ -1077,6 +1073,13 @@ local function buildPanel()
     wait = wait - elapsed
     if wait > 0 then return end
     wait = 0.25
+    -- Another addon opened its panel (it may not find our slot to close us), or moved
+    -- the tab strip back beside the window.
+    local bar = _G.ProfessionsFrameTabSideBar
+    if bar and tabSlot then
+      if bar.selTab ~= tabSlot then closePanel(false); return end
+      dockBar(f)
+    end
     if state.view == "recipe" then refresh()
     elseif listProf and listProf ~= openProfession() then refreshList(true) end
   end)
@@ -1084,25 +1087,177 @@ local function buildPanel()
   return f
 end
 
--- A small button on the game's window that shows or hides the panel.
-local button
-local function updateButton()
-  if not button then return end
-  button:SetShown(not setting("craftPanel", true))
-end
-ns.UpdateCraftButton = updateButton
-local function buildButton()
+-- Places the panel beside the window (past Forever's profession tabs if they're still
+-- there), as tall as it.
+local function place()
   local pf = ProfessionsFrame
-  button = T:Button(pf, "Profits", 64, function()
-    ns.db.settings.craftPanel = true
-    updateButton()
-    ns:RefreshCraftPanel()
-  end, 20)
-  button:SetPoint("TOPRIGHT", pf, "TOPRIGHT", -30, -2)
-  button:SetFrameLevel(pf:GetFrameLevel() + 20)
-  button:HookScript("OnEnter", function(self) tip(self, "Crafting profits", "Shows Forever Ledger's panel beside this window: what each recipe costs and brings.") end)
-  button:HookScript("OnLeave", hideTip)
-  updateButton()
+  panel:ClearAllPoints()
+  panel:SetPoint("TOPLEFT", pf, "TOPRIGHT", rightEdge(pf) + 2, 0)
+  panel:SetHeight(math.max(420, pf:GetHeight() or 500))
+end
+
+---------------------------------------------------------------------------
+-- Our tab on the tab strip beside the profession window, shared with other addons
+---------------------------------------------------------------------------
+-- All the Things and Profession Shopping List share one strip beside the window, the
+-- global ProfessionsFrameTabSideBar: .Tabs by slot (1 and 2 are theirs), .selTab = the
+-- open one's slot or 0. The open addon docks the strip, with Forever's profession tabs
+-- moved into it, to its own panel's right edge; opening one closes the open one by
+-- calling its tab's OnMouseUp. We join with a tab of our own, so one panel shows at a
+-- time and the tabs stay at the outer edge (Frank, November 30).
+
+
+local FOREVER_TABS = { "Overview", 1, 2, 3, 4, 5, 6, 7 }
+
+local function sideBar()
+  local bar = _G.ProfessionsFrameTabSideBar
+  if not bar then
+    local pf = ProfessionsFrame
+    bar = CreateFrame("Frame", nil, pf)
+    bar:SetWidth(1)
+    bar:SetPoint("TOPLEFT", pf, "TOPRIGHT")
+    bar:SetPoint("BOTTOMLEFT", pf, "BOTTOMRIGHT")
+    _G.ProfessionsFrameTabSideBar = bar
+  end
+  bar.Tabs = bar.Tabs or {}
+  bar.selTab = bar.selTab or 0
+  if not (tabSlot and bar.Tabs[tabSlot] == tab) then
+    local i = 3
+    while bar.Tabs[i] and bar.Tabs[i] ~= tab do i = i + 1 end
+    tabSlot = i
+    bar.Tabs[i] = tab
+  end
+  return bar
+end
+
+-- Forever's own profession tabs go into the strip where they stand, so they follow it.
+-- Never in combat: the game's tabs may be protected.
+local function adoptGameTabs(bar)
+  if InCombatLockdown() then return end
+  local left, top = bar:GetLeft(), bar:GetTop()
+  if not (left and top) then return end
+  for _, key in ipairs(FOREVER_TABS) do
+    local t = ProfessionsFrame["Professions" .. key .. "Tab"]
+    if t and t.GetParent and t:GetParent() ~= bar then
+      local l, tp = t:GetLeft(), t:GetTop()
+      if l and tp then
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", bar, "TOPLEFT", l - left, tp - top)
+        t:SetParent(bar)
+      end
+    end
+  end
+end
+
+dockBar = function(to)
+  local bar = _G.ProfessionsFrameTabSideBar
+  if not bar or InCombatLockdown() then return end
+  local _, rel = bar:GetPoint(1)
+  if rel == to then return end
+  bar:ClearAllPoints()
+  bar:SetPoint("TOPLEFT", to, "TOPRIGHT")
+  bar:SetPoint("BOTTOMLEFT", to, "BOTTOMRIGHT")
+end
+
+-- Under the lowest tab on the strip (the game's and other addons'), the same size and
+-- spacing as the game's tabs.
+local function placeTab(bar)
+  local lowest, anchor, prevTop, step, size
+  local function consider(t)
+    local tp = t:GetTop()
+    if tp and (not lowest or tp < lowest) then lowest, anchor = tp, t end
+  end
+  for _, key in ipairs(FOREVER_TABS) do
+    local t = ProfessionsFrame["Professions" .. key .. "Tab"]
+    if t and t.IsShown and t:IsShown() and t:GetTop() then
+      if prevTop and not step then step = prevTop - t:GetTop() end
+      prevTop = t:GetTop()
+      size = size or t:GetWidth()
+      consider(t)
+    end
+  end
+  for _, other in pairs(bar.Tabs) do
+    if other ~= tab and type(other) == "table" and other.IsShown and other:IsShown() and other.GetTop then consider(other) end
+  end
+  step = (step and step > 20 and step < 90) and step or 48
+  size = (size and size > 20 and size < 70) and size or 36
+  tab:SetSize(size, size)
+  tab:ClearAllPoints()
+  if anchor then tab:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -step)
+  else tab:SetPoint("TOPLEFT", bar, "TOPRIGHT", 0, -52) end
+end
+
+local function setChecked(on)
+  if tab then tab.glow:SetShown(on); tab.icon:SetDesaturated(not on) end
+end
+
+openPanel = function(byHand)
+  if byHand then ns.db.settings.craftPanel = true end
+  local bar = sideBar()
+  local other = bar.selTab ~= tabSlot and bar.Tabs[bar.selTab]
+  if type(other) == "table" and other.GetScript then
+    local close = other:GetScript("OnMouseUp")
+    if close then pcall(close, other) end
+  end
+  bar.selTab = tabSlot
+  place()
+  if panel:IsShown() then showView(state.view) else panel:Show() end
+  dockBar(panel)
+  setChecked(true)
+end
+
+closePanel = function(byHand)
+  if byHand then ns.db.settings.craftPanel = false end
+  local bar = _G.ProfessionsFrameTabSideBar
+  if bar and bar.selTab == tabSlot then
+    bar.selTab = 0
+    dockBar(ProfessionsFrame)
+  end
+  if panel then panel:Hide() end
+  setChecked(false)
+end
+
+local function buildTab()
+  local pf = ProfessionsFrame
+  local bar = _G.ProfessionsFrameTabSideBar or pf
+  -- A plain frame with OnMouseUp only: the other addons close the open panel by calling
+  -- its tab's OnMouseUp (with no mouse button), a real click passes one.
+  tab = CreateFrame("Frame", "ForeverLedgerCraftTab", bar)
+  tab:EnableMouse(true)
+  tab:SetSize(36, 36)
+  tab:SetFrameLevel(pf:GetFrameLevel() + 10)
+  T:Fill(tab, T.bg)
+  T:Border(tab)
+  tab.icon = tab:CreateTexture(nil, "ARTWORK")
+  tab.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
+  tab.icon:SetPoint("TOPLEFT", 3, -3)
+  tab.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+  tab.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  tab.glow = tab:CreateTexture(nil, "OVERLAY")
+  tab.glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+  tab.glow:SetBlendMode("ADD")
+  tab.glow:SetAllPoints(tab.icon)
+  tab.glow:Hide()
+  local hl = tab:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+  hl:SetBlendMode("ADD")
+  hl:SetAllPoints(tab.icon)
+  tab:SetScript("OnMouseUp", function(self, mouse)
+    if mouse and not self:IsMouseOver() then return end   -- pressed here, let go elsewhere
+    local byHand = mouse ~= nil
+    if panel and panel:IsShown() then closePanel(byHand) else openPanel(byHand) end
+  end)
+  tab:SetScript("OnEnter", function(self)
+    tip(self, "Crafting profits", "Forever Ledger's panel: what each recipe costs and brings, and the recipes with the most profit. Click to show or hide it.", "ANCHOR_RIGHT")
+  end)
+  tab:SetScript("OnLeave", hideTip)
+  setChecked(false)
+  -- The window closing: the strip goes back beside it (All the Things does the same).
+  pf:HookScript("OnHide", function()
+    local b = _G.ProfessionsFrameTabSideBar
+    if b and b.selTab == tabSlot then b.selTab = 0; dockBar(pf) end
+    setChecked(false)
+  end)
 end
 
 refresh = function(force)
@@ -1115,26 +1270,28 @@ refresh = function(force)
   safePriceReagents()
 end
 
--- Places the panel beside the window (past Forever's profession tabs), as tall as it.
-local function place()
-  local pf = ProfessionsFrame
-  panel:ClearAllPoints()
-  panel:SetPoint("TOPLEFT", pf, "TOPRIGHT", rightEdge(pf) + 4, 0)
-  panel:SetHeight(math.max(420, pf:GetHeight() or 500))
-end
-
 function ns:RefreshCraftPanel()
   local pf = ProfessionsFrame
   if not (pf and ns.db) then return end
-  if not panel then panel = buildPanel(); buildButton() end
-  updateButton()
-  local on = setting("craftPanel", true) and pf:IsShown()
-  if on then
-    place()
-    if panel:IsShown() then showView(state.view) else panel:Show() end
+  if not panel then panel = buildPanel(); buildTab() end
+  if not pf:IsShown() then return end
+  local bar = sideBar()
+  if tab:GetParent() ~= bar then tab:SetParent(bar); tab:SetFrameLevel(pf:GetFrameLevel() + 10) end
+  adoptGameTabs(bar)
+  placeTab(bar)
+  tab:Show()
+  local mine = bar.selTab == tabSlot
+  if not setting("craftPanel", true) then
+    if panel:IsShown() then closePanel(false) end
+  elseif panel:IsShown() and mine then
+    place(); showView(state.view); dockBar(panel)
+  elseif bar.selTab == 0 or mine then
+    openPanel(false)   -- open by default, unless another addon's panel is open
   else
-    panel:Hide()
+    panel:Hide(); setChecked(false)
   end
+  -- Other addons may add their tab a moment later: our tab goes under theirs.
+  C_Timer.After(0.5, function() if tab and pf:IsShown() then placeTab(sideBar()) end end)
 end
 
 local function setup()
@@ -1148,9 +1305,20 @@ end
 function ns.CraftPanelReport()
   local list = recipeList()
   local listSelect = (list and list.SelectRecipe) and (selectWorks and "yes" or "found") or "no"
-  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s"):format(
+  -- The shared tab strip: our slot, the open one, and how many of the game's tabs are in it.
+  local bar, strip = _G.ProfessionsFrameTabSideBar, "no"
+  if bar then
+    local moved, others = 0, 0
+    for _, key in ipairs(FOREVER_TABS) do
+      local t = ProfessionsFrame and ProfessionsFrame["Professions" .. key .. "Tab"]
+      if t and t.GetParent and t:GetParent() == bar then moved = moved + 1 end
+    end
+    for i, t in pairs(bar.Tabs or {}) do if t ~= tab then others = others + 1 end end
+    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d"):format(tostring(tabSlot), tostring(bar.selTab), moved, others)
+  end
+  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
-    selectedRecipeID() and "yes" or "no", listSelect, reagentsFound and "yes" or (hookedForm and "not seen yet" or "no"), openProfession())
+    selectedRecipeID() and "yes" or "no", listSelect, reagentsFound and "yes" or (hookedForm and "not seen yet" or "no"), openProfession(), strip)
 end
 
 ns:On("TRADE_SKILL_SHOW", function() C_Timer.After(0, setup) end)
