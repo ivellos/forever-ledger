@@ -37,13 +37,17 @@ end)
 
 T.test("Profession window: a vendor counts when it pays more, unless turned off", function()
   fresh()
-  S.items[SACK].sell = 300
-  ns.db.vendorSell[SACK] = 300
+  -- (Its own item: the game's item info for the satchel is kept from the first test.)
+  local CHEST = 72716
+  S.items[CHEST] = { name = "Test Chest", sell = 300 }
+  market()[CHEST] = { m = 200, q = 5, t = time() }
+  ns.db.vendorSell[CHEST] = 300
   ns:InvalidateValues(true)
-  local q = ns:RecipeQuote(SATCHEL)
+  local recipe = { r = SATCHEL.r, oq = 1, out = CHEST, d = 0 }
+  local q = ns:RecipeQuote(recipe)
   T.eq(q.best, "vendor")
   T.eq(q.profit, 300 - 90)
-  local off = ns:RecipeQuote(SATCHEL, { vendor = false })
+  local off = ns:RecipeQuote(recipe, { vendor = false })
   T.eq(off.best, "ah", "vendor off: the auction house")
   T.eq(off.vendor, 300, "the vendor's price still shows")
 end)
