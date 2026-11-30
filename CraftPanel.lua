@@ -276,6 +276,7 @@ function ns.CraftRowText(q, learned)
   end
   if q.missing then return "|cff8c8c8c?|r" end
   if q.cost and not q.out then return "|cff9a9a9a" .. ns.MoneyShort(q.cost) .. "|r" end
+  if q.out then return "|cff8c8c8c?|r" end   -- no price for what it makes
   return ""
 end
 
@@ -292,18 +293,26 @@ local function decorate(frame, elementData)
   local fs = rowText[frame]
   local info = setting("craftRows", true) and infoOf(frame, elementData)
   if not info then
-    if fs then fs:Hide() end
+    if fs then fs:Hide(); fs.bg:Hide() end
     return
   end
   if not fs then
-    fs = frame:CreateFontString(nil, "OVERLAY")
+    -- On a small dark patch, so a long name with its count ("Heavy Runecloth Bandage
+    -- [330]", Frank's screenshot) runs under it instead of through it.
+    fs = frame:CreateFontString(nil, "OVERLAY", nil, 7)
     T:Font(fs, 11)
     fs:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
     fs:SetJustifyH("RIGHT")
+    fs.bg = frame:CreateTexture(nil, "OVERLAY", nil, 6)
+    fs.bg:SetColorTexture(0.07, 0.06, 0.05, 0.92)
+    fs.bg:SetPoint("TOPLEFT", fs, "TOPLEFT", -5, 2)
+    fs.bg:SetPoint("BOTTOMRIGHT", fs, "BOTTOMRIGHT", 3, -2)
     rowText[frame] = fs
   end
-  fs:SetText(ns.CraftRowText(quoteFor(info.recipeID), info.learned))
+  local t = ns.CraftRowText(quoteFor(info.recipeID), info.learned)
+  fs:SetText(t)
   fs:Show()
+  fs.bg:SetShown(t ~= "")
 end
 -- Inside the game's list update: an error of ours must never stop it. The scroll box's
 -- callback may pass its owner first (owner, frame, elementData); ForEachFrame doesn't.
@@ -659,7 +668,7 @@ local function buildRecipeView(f)
     l.label:SetPoint("LEFT")
     l.value = text(l, 11, nil, "RIGHT")
     l.value:SetPoint("RIGHT")
-    l.value:SetWidth(W - 130)
+    l.value:SetWidth(W - 100)
     l:EnableMouse(true)
     l:SetScript("OnEnter", function(self) if self.tipTitle then tip(self, self.tipTitle, self.tipBody) end end)
     l:SetScript("OnLeave", hideTip)
@@ -848,7 +857,10 @@ local function fillRecipe(v, recipeID)
   end
   if rec.out and ns.SellSpeed then
     local sp = ns:SellSpeed(rec.out)
-    if sp then line("Sells", ns:SellSpeedText(sp), "How fast it sells", "From your scans this month: how many leave the auction house a day against how many are listed.") end
+    if sp then
+      local st = ns:SellSpeedText(sp)
+      line("Sells", st, "How fast it sells", st .. "\n\n" .. ns.LocalizeText("From your scans this month: how many leave the auction house a day against how many are listed."))
+    end
   end
   if rec.learned == false then
     local li = ns:RecipeLearnInfo(recipeID, rec.n)

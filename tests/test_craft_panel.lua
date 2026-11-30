@@ -150,3 +150,13 @@ T.test("Profession window: Master Chef's extra results count as more food each c
   T.eq(chef.brings, plain.brings * 1.2, "a craft brings 20% more")
   T.eq(plain.bonus, nil, "no bonus: nothing changes")
 end)
+
+T.test("Profession window: a result with no price yet shows ? on its row", function()
+  fresh()
+  local NOPRICE = 72722
+  S.items[NOPRICE] = { name = "Test Cookie" }
+  local q = ns:RecipeQuote({ r = SATCHEL.r, oq = 1, out = NOPRICE, d = 0 })
+  T.eq(q.cost, 90, "the materials are priced")
+  T.eq(q.profit, nil, "nothing to sell it for")
+  T.ok(ns.CraftRowText(q, true):find("?", 1, true), "the row says ?, not nothing")
+end)
