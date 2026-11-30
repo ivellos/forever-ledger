@@ -1,0 +1,980 @@
+local _, ns = ...
+local T = ns.Theme
+
+---------------------------------------------------------------------------
+-- Crafting profits in the profession window (Frank, November 29: step 3 of the plan,
+-- CraftProfit-like from his screenshots, our own code). Three parts:
+--   rows:   each recipe row of the game's list gets the profit per craft on its right, as
+--           our own text on the row. The game's text, list and order are never changed:
+--           writing into Blizzard's list is what can block Create with taint.
+--   panel:  docked to the window's right. This recipe: what one craft brings on the
+--           auction house, from a vendor and by disenchanting (the best counts), the
+--           materials bought or made, the profit, the cost of a skill point, how fast it
+--           sells, and Add materials to a shopping list. Most profit: the profession's
+--           recipes by profit; a click selects one in the game's window.
+--   quote:  ns:RecipeQuote (tested).
+-- Unlearned recipes: the game's own Filter lists them (Frank's probe: 161 of 262
+-- Enchanting recipes). They're priced the same, and the panel adds the skill to learn
+-- one, where it comes from, and after how many crafts the recipe pays for itself.
+---------------------------------------------------------------------------
+
+-- The chance of a skill point by the recipe's color (the game's relative difficulty: 0
+-- orange, 1 yellow, 2 green, 3 gray). Yellow and green are estimates: the game gives
+-- the color, not the odds.
+local SKILL_CHANCE = { [0] = 1, [1] = 0.75, [2] = 0.25, [3] = 0 }
+ns.CRAFT_SKILL_CHANCE = SKILL_CHANCE
+local DIFFICULTY = {
+  [0] = { 1, 0.5, 0.25, "orange" }, [1] = { 1, 1, 0, "yellow" },
+  [2] = { 0.25, 0.75, 0.25, "green" }, [3] = { 0.55, 0.55, 0.55, "gray" },
+}
+
+local function setting(key, default)
+  local v = ns.db and ns.db.settings and ns.db.settings[key]
+  if v == nil then return default end
+  return v
+end
+
+---------------------------------------------------------------------------
+-- The quote
+---------------------------------------------------------------------------
+
+-- A material as CraftPlan wants it: the auction house's price ladder and a vendor, and
+-- with makeMats a recipe one of your characters knows. Your bags are left out: the quote
+-- is what the materials cost (what you have shows beside them).
+local function matSource(id, makeMats)
+  local s = ns:GoldSource(id)
+  local out = { ladder = s.ladder, vendor = s.vendor }
+  if makeMats and ns.RecipeFor then
+    local r = ns:RecipeFor(id)
+    if r and r.who and not r.classic and r.r and #r.r > 0 then
+      out.recipe = { makes = math.max(1, math.floor(r.oq or 1)), mats = r.r }
+    end
+  end
+  return out
+end
+
+-- What a recipe costs and brings. recipe = { r = { { itemID, qty } }, oq (made each
+-- craft), out (item made, nil for enchants), d (the game's relative difficulty),
+-- skillUps }. opts = { crafts (1), makeMats (make a material when that's cheaper, from a
+-- recipe one of your characters knows), vendor (false: selling to a vendor doesn't
+-- count), withHave (count what you have of each material) }.
+-- Returns { crafts, oq, mats = { { id, qty (each craft), cost (all crafts), bought,
+-- vendor, made (units), have } }, cost (one craft), missing (a material without a
+-- price), ah, deposit, vendor, de (each item; de: disenchanting it, on average), deCounts
+-- (one of your characters enchants), best ("ah" | "vendor" | "disenchant"), each,
+-- brings (one craft), profit (one craft), chance (skill points a craft), perPoint }.
+function ns:RecipeQuote(recipe, opts)
+  if not (recipe and recipe.r) then return end
+  opts = opts or {}
+  local n = math.max(1, math.floor(tonumber(opts.crafts) or 1))
+  local q = { crafts = n, oq = math.max(recipe.oq or 1, 1), out = recipe.out, mats = {} }
+  local sources = {}
+  local function src(id)
+    local s = sources[id]
+    if not s then s = matSource(id, opts.makeMats); sources[id] = s end
+    return s
+  end
+  -- Each material on its own plan: the cheap end of its ladder, a vendor, or a batch made.
+  local total = 0
+  for _, r in ipairs(recipe.r) do
+    local id, qty = r[1], r[2] or 1
+    local cost, plan = ns.CraftPlan({ [id] = qty * n }, src)
+    local e = plan and plan[id]
+    local m = { id = id, qty = qty, cost = cost, bought = e and e.bought or 0, vendor = e and e.vendor or 0, made = e and e.made or 0 }
+    if opts.withHave then
+      local b, k, a = ns:ItemLocations(id)
+      m.have = b + k + a
+    end
+    q.mats[#q.mats + 1] = m
+    if cost then total = total + cost else q.missing = q.missing or id end
+  end
+  if not q.missing then q.cost = total / n end
+
+  -- What one item brings: the auction house as Worth to you counts it (after the cut and
+  -- one unsold listing), a vendor, and disenchanting it when one of your characters can.
+  if recipe.out then
+    local out = recipe.out
+    for _, o in ipairs(ns:Options(out)) do
+      if o.kind == "ah" then q.ah, q.deposit = o.value, o.deposit or 0; break end
+    end
+    q.vendor = ns:GetSellPrice(out)
+    if q.vendor and q.vendor <= 0 then q.vendor = nil end
+    local de = ns.DisenchantSaleValue and ns:DisenchantSaleValue(out)
+    q.de = de and de > 0 and de or nil
+    q.deCounts = ns.EnchantingSkill and ns.EnchantingSkill() ~= nil or false
+    local best, kind
+    local function try(v, k, counts)
+      if v and counts and (not best or v > best) then best, kind = v, k end
+    end
+    try(q.ah, "ah", true)
+    try(q.vendor, "vendor", opts.vendor ~= false)
+    try(q.de, "disenchant", q.deCounts)
+    q.each, q.best = best, kind
+    if best then q.brings = best * q.oq end
+    if q.brings and q.cost then q.profit = q.brings - q.cost end
+  end
+
+  -- A skill point: what a craft loses (or costs, with nothing to sell), over the chance
+  -- of a point. Orange recipes that give more than one point count them.
+  local chance = SKILL_CHANCE[recipe.d]
+  if recipe.d == 0 and (recipe.skillUps or 0) > 1 then chance = recipe.skillUps end
+  q.chance = chance
+  if chance and chance > 0 and q.cost then
+    q.perPoint = math.max(0, -(q.profit or -q.cost)) / chance
+  end
+  return q
+end
+
+-- Forever's recipe data by craft spell, the game's recipe ID.
+local foreverById
+local function foreverEntry(recipeID)
+  if not foreverById then
+    foreverById = {}
+    for _, c in ipairs(ns.FOREVER_CRAFTS or {}) do foreverById[c.id] = c end
+  end
+  return foreverById[recipeID]
+end
+
+-- For a recipe nobody here knows yet: the skill to learn it (Forever's data, else
+-- Classic's), where it comes from (RecipesTab.lua's best source: seen in game, Classic,
+-- or the auction house), its recipe item and what that costs (a vendor's price or the
+-- cheapest listed). { skill, source, item, cost }.
+function ns:RecipeLearnInfo(recipeID, name)
+  local info = {}
+  name = ns.Readable and ns.Readable(name) or name
+  local fc = recipeID and foreverEntry(recipeID)
+  local classic = type(name) == "string" and ns.CLASSIC_RECIPES and ns.CLASSIC_RECIPES[name:lower()]
+  info.skill = (fc and fc.learn) or (classic and classic.skill)
+  if type(name) == "string" then
+    info.source = ns.RecipeBestSource and ns.RecipeBestSource(name)
+    info.item = (classic and classic.item) or (ns.RecipeItemFor and ns.RecipeItemFor(name))
+  end
+  local cost = info.source and info.source.kind == "vendor" and info.source.cost or nil
+  if info.item then
+    local rec = (ns.db.prices[ns.MarketKey()] or {})[info.item]
+    local ah = rec and not rec.none and rec.m or nil
+    local vb = ns.db.vendorBuy[info.item]
+    local vendor = vb and vb.p and vb.p > 0 and vb.p or nil
+    for _, v in ipairs({ ah or false, vendor or false }) do
+      if v and (not cost or v < cost) then cost = v end
+    end
+  end
+  info.cost = cost
+  return info
+end
+
+-- Where a recipe comes from, in a few words: "Trainer", "Vendor: Name (zone)".
+local function sourceText(src, hasItem)
+  if not src then return hasItem and ns.LocalizeText("A recipe item (not seen yet)") or ns.LocalizeText("Trainer") end
+  local kind = src.kind
+  if kind == "vendor" then
+    return ns.LocalizeText("Vendor") .. (src.npc and (": " .. src.npc .. (src.zone and (" (" .. src.zone .. ")") or "")) or "")
+  elseif kind == "trainer" then return ns.LocalizeText("Trainer") .. (src.npc and (": " .. src.npc) or "")
+  elseif kind == "mob" or kind == "drop" then return ns.LocalizeText("Drop") .. (src.npc and (": " .. src.npc) or "")
+  elseif kind == "quest" then return ns.LocalizeText("Quest") .. (src.quest and (": " .. src.quest) or "")
+  elseif kind == "ah" then return ns.LocalizeText("On the auction house") end
+  return kind or "?"
+end
+ns.CraftSourceText = sourceText   -- (tests)
+
+---------------------------------------------------------------------------
+-- The game's recipes
+---------------------------------------------------------------------------
+local function call(fn, ...)
+  if not fn then return end
+  local ok, a = pcall(fn, ...)
+  if ok then return a end
+end
+
+-- A recipe as the game has it, with its materials read once (they don't change), and
+-- its color, learned and skill-ups read fresh.
+local recipes = {}
+local function gameRecipe(recipeID)
+  local TS = C_TradeSkillUI
+  local info = TS and call(TS.GetRecipeInfo, recipeID)
+  if type(info) ~= "table" then return end
+  local rec = recipes[recipeID]
+  if not rec then
+    rec = ns:ReadRecipe(recipeID, info)
+    recipes[recipeID] = rec
+  end
+  rec.id, rec.d, rec.learned, rec.skillUps, rec.icon = recipeID, info.relativeDifficulty, info.learned, info.numSkillUps, info.icon
+  rec.n = rec.n or info.name
+  return rec
+end
+
+local function quoteOpts(extra)
+  local o = { makeMats = setting("craftMakeMats", false), vendor = setting("craftVendor", true) }
+  for k, v in pairs(extra or {}) do o[k] = v end
+  return o
+end
+
+-- Quotes for the rows, kept until a price or a setting changes.
+local quotes, quoteStamp, quoteFlags = {}, nil, nil
+local function quoteFor(recipeID)
+  local stamp = ns.ValuesChanges and ns.ValuesChanges() or 0
+  local flags = tostring(setting("craftMakeMats", false)) .. tostring(setting("craftVendor", true))
+  if stamp ~= quoteStamp or flags ~= quoteFlags then quotes, quoteStamp, quoteFlags = {}, stamp, flags end
+  local q = quotes[recipeID]
+  if q == nil then
+    local rec = gameRecipe(recipeID)
+    q = rec and ns:RecipeQuote(rec, quoteOpts()) or false
+    quotes[recipeID] = q
+  end
+  return q or nil
+end
+local function forgetQuotes() quotes = {} end
+
+---------------------------------------------------------------------------
+-- Profit on the game's recipe rows
+---------------------------------------------------------------------------
+local function signed(v)
+  if v >= 0 then return "|cff7fd39c+" .. ns.MoneyShort(v) .. "|r" end
+  return "|cffee8597-" .. ns.MoneyShort(-v) .. "|r"
+end
+
+-- A row's text: the profit per craft (gray when not learned), "?" when a material has
+-- no price, the cost alone for a recipe that makes no item (enchants).
+function ns.CraftRowText(q, learned)
+  if not q then return "" end
+  if q.profit then
+    if learned == false then
+      return "|cff8c8c8c" .. (q.profit >= 0 and "+" or "-") .. ns.MoneyShort(math.abs(q.profit)) .. "|r"
+    end
+    return signed(q.profit)
+  end
+  if q.missing then return "|cff8c8c8c?|r" end
+  if q.cost and not q.out then return "|cff9a9a9a" .. ns.MoneyShort(q.cost) .. "|r" end
+  return ""
+end
+
+local function infoOf(frame, elementData)
+  local data = elementData
+  if data == nil and frame and frame.GetElementData then data = call(frame.GetElementData, frame) end
+  if type(data) == "table" and data.GetData then data = call(data.GetData, data) end
+  local info = type(data) == "table" and data.recipeInfo
+  return type(info) == "table" and info.recipeID and info or nil
+end
+
+local rowText = setmetatable({}, { __mode = "k" })   -- [the game's row] = our font string
+local function decorate(frame, elementData)
+  local fs = rowText[frame]
+  local info = setting("craftRows", true) and infoOf(frame, elementData)
+  if not info then
+    if fs then fs:Hide() end
+    return
+  end
+  if not fs then
+    fs = frame:CreateFontString(nil, "OVERLAY")
+    T:Font(fs, 11)
+    fs:SetPoint("RIGHT", frame, "RIGHT", -6, 0)
+    fs:SetJustifyH("RIGHT")
+    rowText[frame] = fs
+  end
+  fs:SetText(ns.CraftRowText(quoteFor(info.recipeID), info.learned))
+  fs:Show()
+end
+-- Inside the game's list update: an error of ours must never stop it. The scroll box's
+-- callback may pass its owner first (owner, frame, elementData); ForEachFrame doesn't.
+local reported = false
+local rowOwner = {}
+local function safeDecorate(a, b, c)
+  local frame, elementData = a, b
+  if a == rowOwner then frame, elementData = b, c end
+  if type(frame) ~= "table" or not frame.CreateFontString then return end
+  local ok, err = pcall(decorate, frame, elementData)
+  if not ok and not reported then
+    reported = true
+    C_Timer.After(0, function() geterrorhandler()(err) end)
+  end
+end
+
+local function recipeList()
+  local pf = ProfessionsFrame
+  local page = pf and pf.CraftingPage
+  return page and page.RecipeList
+end
+
+local hookedBox
+local function hookRows()
+  local list = recipeList()
+  local sb = list and list.ScrollBox
+  if not sb or hookedBox == sb then return end
+  if ScrollUtil and ScrollUtil.AddInitializedFrameCallback then
+    ScrollUtil.AddInitializedFrameCallback(sb, safeDecorate, rowOwner, true)
+    hookedBox = sb
+  elseif sb.ForEachFrame and sb.Update then
+    hooksecurefunc(sb, "Update", function(self) self:ForEachFrame(safeDecorate) end)
+    hookedBox = sb
+  end
+end
+
+local function redrawRows()
+  local sb = hookedBox
+  if sb and sb.ForEachFrame then pcall(sb.ForEachFrame, sb, safeDecorate) end
+end
+ns.RedrawCraftRows = redrawRows
+
+---------------------------------------------------------------------------
+-- The panel
+---------------------------------------------------------------------------
+local W = 300
+local MAX_MATS = 8
+local panel
+local state = { view = "recipe", crafts = 1, target = "new", list = "known", onlyProfit = false }
+local shownID, shownStamp
+
+-- The selected recipe in the game's window.
+local function selectedRecipeID()
+  local pf = ProfessionsFrame
+  local form = pf and pf.CraftingPage and pf.CraftingPage.SchematicForm
+  if form then
+    local info = form.GetRecipeInfo and call(form.GetRecipeInfo, form)
+    if type(info) == "table" and info.recipeID then return info.recipeID end
+    info = form.currentRecipeInfo
+    if type(info) == "table" and info.recipeID then return info.recipeID end
+  end
+  local list = recipeList()
+  local sel = list and list.selectionBehavior
+  if sel and sel.GetFirstSelectedElementData then
+    local info = infoOf(nil, call(sel.GetFirstSelectedElementData, sel))
+    if info then return info.recipeID end
+  end
+end
+
+-- How far the window's own parts reach past its right edge (Forever's profession tabs).
+local function rightEdge(pf)
+  local right = pf:GetRight()
+  if not right then return 0 end
+  local far = right
+  for _, child in ipairs({ pf:GetChildren() }) do
+    if child ~= panel and child.IsShown and child:IsShown() then
+      local r = child:GetRight()
+      if r and r > far and r - right < 120 then far = r end
+    end
+  end
+  return far - right
+end
+
+local function text(parent, size, color, justify)
+  local fs = T:Text(parent, size, color)
+  fs:SetJustifyH(justify or "LEFT")
+  fs:SetWordWrap(false)
+  return fs
+end
+
+local function tip(owner, title, body, anchor)
+  GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+  ns:TooltipAddLine(title, 1, 1, 1)
+  if body then ns:TooltipAddLine(body, 0.8, 0.8, 0.8, true) end
+  GameTooltip:Show()
+end
+local function hideTip() GameTooltip:Hide() end
+
+local refresh, refreshList
+
+local function makeTile(parent, label)
+  local t = CreateFrame("Frame", nil, parent)
+  t:SetSize(88, 40)
+  T:Fill(t, { 1, 1, 1, 0.03 })
+  T:Border(t, { 1, 1, 1, 0.12 })
+  t.label = text(t, 10, T.dim)
+  t.label:SetPoint("TOPLEFT", 6, -5)
+  t.label:SetText(label)
+  t.value = text(t, 12)
+  t.value:SetPoint("BOTTOMLEFT", 6, 6)
+  t.value:SetWidth(78)
+  function t:SetBest(on)
+    local c = on and { T.accent[1], T.accent[2], T.accent[3], 1 } or { 1, 1, 1, 0.12 }
+    for _, e in ipairs(self.borders) do e:SetColorTexture(c[1], c[2], c[3], c[4]) end
+  end
+  t:EnableMouse(true)
+  t:SetScript("OnLeave", hideTip)
+  return t
+end
+
+local function buildRecipeView(f)
+  local v = CreateFrame("Frame", nil, f)
+  v:SetPoint("TOPLEFT", 0, -30)
+  v:SetPoint("BOTTOMRIGHT")
+
+  v.icon = CreateFrame("Button", nil, v)
+  v.icon:SetSize(32, 32)
+  v.icon:SetPoint("TOPLEFT", 10, -8)
+  v.icon.tex = v.icon:CreateTexture(nil, "ARTWORK")
+  v.icon.tex:SetAllPoints()
+  T:Border(v.icon, { 1, 1, 1, 0.25 })
+  v.icon:SetScript("OnEnter", function(self)
+    if not v.out then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetItemByID(v.out)
+    GameTooltip:Show()
+  end)
+  v.icon:SetScript("OnLeave", hideTip)
+  v.icon:SetScript("OnClick", function()
+    if v.out and ns.ShowPriceWindow then ns:ShowPriceWindow(v.out) end
+  end)
+  v.name = text(v, 13)
+  v.name:SetPoint("TOPLEFT", v.icon, "TOPRIGHT", 8, -1)
+  v.name:SetWidth(W - 64)
+  v.sub = text(v, 10, T.dim)
+  v.sub:SetPoint("TOPLEFT", v.name, "BOTTOMLEFT", 0, -4)
+  v.sub:SetWidth(W - 64)
+
+  -- The answer: profit per craft, and what it's counted from.
+  v.profitLabel = text(v, 11, T.dim)
+  v.profitLabel:SetPoint("TOPLEFT", 12, -52)
+  v.profit = text(v, 16, nil, "RIGHT")
+  v.profit:SetPoint("TOPRIGHT", -12, -49)
+  v.profitWhy = text(v, 10, T.dim)
+  v.profitWhy:SetPoint("TOPLEFT", v.profitLabel, "BOTTOMLEFT", 0, -4)
+  v.profitWhy:SetWidth(W - 24)
+
+  v.tiles = {
+    makeTile(v, ns.LocalizeText("Auction house")),
+    makeTile(v, ns.LocalizeText("Vendor")),
+    makeTile(v, ns.LocalizeText("Disenchant")),
+  }
+  for i, t in ipairs(v.tiles) do t:SetPoint("TOPLEFT", 12 + (i - 1) * 94, -88) end
+  v.tiles[1]:SetScript("OnEnter", function(self)
+    tip(self, "Auction house", "What one craft brings on the auction house, after the cut and one unsold listing's deposit, as Worth to you counts it.")
+  end)
+  v.tiles[2]:SetScript("OnEnter", function(self)
+    tip(self, "Vendor", setting("craftVendor", true) and "What a vendor pays for what one craft makes."
+      or "What a vendor pays for what one craft makes. Not counted: Count selling to a vendor is off below.")
+  end)
+  v.tiles[3]:SetScript("OnEnter", function(self)
+    local q = v.quote
+    tip(self, "Disenchant", (q and not q.deCounts) and "What disenchanting what one craft makes brings on average. Not counted: none of your characters on this realm and faction has Enchanting."
+      or "What disenchanting what one craft makes brings on average (each disenchant gives one result).")
+  end)
+
+  -- Materials
+  v.matHead = text(v, 11)
+  v.matHead:SetPoint("TOPLEFT", 12, -140)
+  v.matHead:SetText(ns.LocalizeText("Materials"))
+  v.matTotal = text(v, 11, nil, "RIGHT")
+  v.matTotal:SetPoint("TOPRIGHT", -12, -140)
+  v.mats = {}
+  for i = 1, MAX_MATS do
+    local r = CreateFrame("Button", nil, v)
+    r:SetSize(W - 24, 16)
+    r:SetPoint("TOPLEFT", 12, -(158 + (i - 1) * 17))
+    r.name = text(r, 11)
+    r.name:SetPoint("LEFT", 0, 0)
+    r.name:SetWidth(W - 130)
+    r.how = text(r, 10, T.dim, "RIGHT")
+    r.how:SetPoint("RIGHT", -70, 0)
+    r.how:SetWidth(40)
+    r.cost = text(r, 11, nil, "RIGHT")
+    r.cost:SetPoint("RIGHT", 0, 0)
+    r.cost:SetWidth(70)
+    r:SetScript("OnEnter", function(self)
+      local m = self.mat
+      if not m then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetItemByID(m.id)
+      local parts = {}
+      if m.bought > 0 then parts[#parts + 1] = ns.LocalizeText("%d bought on the auction house"):format(m.bought) end
+      if m.vendor > 0 then parts[#parts + 1] = ns.LocalizeText("%d from a vendor"):format(m.vendor) end
+      if m.made > 0 then parts[#parts + 1] = ns.LocalizeText("%d made by your characters"):format(m.made) end
+      ns:TooltipAddLine(" ")
+      if #parts > 0 then ns:TooltipAddLine(table.concat(parts, ", "), 0.8, 0.8, 0.8, true)
+      elseif not m.cost then ns:TooltipAddLine("No price for it yet: a full scan at the auction house prices it.", 0.93, 0.52, 0.59, true) end
+      if m.have then ns:TooltipAddLine(ns.LocalizeText("You have %d (bags, bank and your other characters)"):format(m.have), 0.8, 0.8, 0.8) end
+      ns:TooltipAddLine("Click for this material's price window", 0.5, 0.83, 0.61)
+      GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", hideTip)
+    r:SetScript("OnClick", function(self) if self.mat and ns.ShowPriceWindow then ns:ShowPriceWindow(self.mat.id) end end)
+    v.mats[i] = r
+  end
+
+  -- Details, then options
+  v.lines = {}
+  for i = 1, 4 do
+    local l = CreateFrame("Frame", nil, v)
+    l:SetSize(W - 24, 16)
+    l.label = text(l, 11, T.dim)
+    l.label:SetPoint("LEFT")
+    l.value = text(l, 11, nil, "RIGHT")
+    l.value:SetPoint("RIGHT")
+    l.value:SetWidth(W - 130)
+    l:EnableMouse(true)
+    l:SetScript("OnEnter", function(self) if self.tipTitle then tip(self, self.tipTitle, self.tipBody) end end)
+    l:SetScript("OnLeave", hideTip)
+    v.lines[i] = l
+  end
+
+  v.make = T:Check(v, function(self)
+    ns.db.settings.craftMakeMats = self:GetChecked() and true or false
+    forgetQuotes(); redrawRows(); refresh(true); refreshList(true)
+  end)
+  v.make.label:SetText(ns.LocalizeText("Make the materials when that's cheaper"))
+  v.make:SetScript("OnEnter", function(self)
+    tip(self, "Make the materials when that's cheaper", "A material counts at the cheaper of buying it and making it, from a recipe one of your characters knows (its own materials at today's prices). Off: every material is bought.")
+  end)
+  v.make:SetScript("OnLeave", hideTip)
+  v.vendor = T:Check(v, function(self)
+    ns.db.settings.craftVendor = self:GetChecked() and true or false
+    forgetQuotes(); redrawRows(); refresh(true); refreshList(true)
+  end)
+  v.vendor.label:SetText(ns.LocalizeText("Count selling to a vendor"))
+  v.vendor:SetScript("OnEnter", function(self)
+    tip(self, "Count selling to a vendor", "On: when a vendor pays more than the auction house brings, the profit counts the vendor. Off: the auction house and disenchanting only.")
+  end)
+  v.vendor:SetScript("OnLeave", hideTip)
+
+  v.craftsLabel = text(v, 11, T.dim)
+  v.craftsLabel:SetText(ns.LocalizeText("Crafts"))
+  v.crafts = T:Number(v, { min = 1, max = 1000, step = 1 }, function(n)
+    state.crafts = math.floor(n)
+    refresh(true)
+  end)
+  v.listPick = T:Dropdown(v, 110, function(val) state.target = val end)
+  v.addMats = T:Button(v, "Add materials to a shopping list", W - 24, function()
+    local rec, q = v.recipe, v.quote
+    if not (rec and q) then return end
+    local target = state.target ~= "new" and state.target or nil
+    local list, err = ns:CraftToShoppingList(rec.out, state.crafts or 1, target, rec, q)
+    if not list then ns:Print(err); return end
+    state.target = list
+    refresh(true)
+  end, 22)
+  v.addMats:SetPrimary(true)
+  v.addMats:HookScript("OnEnter", function(self)
+    tip(self, "Add materials to a shopping list", "Everything this many crafts need, added to what the list already wants. With Make the materials on, the ones worth making are set to Craft on the list, so it lists their own materials. Up to starts at your usual price plus the list's allowance; prices you typed stay.", "ANCHOR_TOP")
+  end)
+  v.addMats:HookScript("OnLeave", hideTip)
+
+  -- No recipe picked: a cover that says what to do.
+  local cover = CreateFrame("Frame", nil, v)
+  cover:SetAllPoints()
+  cover:SetFrameLevel(v:GetFrameLevel() + 50)
+  T:Fill(cover, { T.bg[1], T.bg[2], T.bg[3], 1 })
+  cover:EnableMouse(true)
+  v.empty = text(cover, 12, T.dim, "CENTER")
+  v.empty:SetPoint("TOP", 0, -60)
+  v.empty:SetWidth(W - 40)
+  v.empty:SetWordWrap(true)
+  cover:Hide()
+  v.cover = cover
+  return v
+end
+
+-- One line of the details: label, value, hover.
+local function setLine(l, y, label, value, tipTitle, tipBody)
+  l:ClearAllPoints()
+  l:SetPoint("TOPLEFT", l:GetParent(), "TOPLEFT", 12, -y)
+  l.label:SetText(ns.LocalizeText(label))
+  l.value:SetText(value or "")
+  l.tipTitle, l.tipBody = tipTitle, tipBody
+  l:Show()
+end
+
+local function colorName(rec)
+  local c = DIFFICULTY[rec.d or -1]
+  local name = rec.n or "?"
+  if not c then return name end
+  return ("|cff%02x%02x%02x%s|r"):format(c[1] * 255, c[2] * 255, c[3] * 255, name)
+end
+
+local function listOptions(out)
+  local opts = { { value = "new", label = ns.LocalizeText("New list") } }
+  local found = state.target == "new"
+  for _, l in ipairs(ns:ShoppingLists()) do
+    if not l.countHave and not l.temp and not l.crateID then
+      opts[#opts + 1] = { value = l, label = l.name }
+      if l == state.target then found = true end
+    end
+  end
+  if not found then state.target = "new" end
+  return opts
+end
+
+local function fillRecipe(v, recipeID)
+  local rec = recipeID and gameRecipe(recipeID)
+  if not rec then
+    v.recipe, v.quote, v.out = nil, nil, nil
+    v.empty:SetText(ns.LocalizeText("Pick a recipe in the list on the left."))
+    v.cover:Show()
+    return
+  end
+  v.cover:Hide()
+  if v.forRecipe ~= recipeID then v.forRecipe, state.crafts = recipeID, 1 end
+
+  local q = ns:RecipeQuote(rec, quoteOpts({ crafts = state.crafts, withHave = true }))
+  v.recipe, v.quote, v.out = rec, q, rec.out
+  local icon = rec.icon or (rec.out and (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(rec.out) or GetItemIcon and GetItemIcon(rec.out)))
+  v.icon.tex:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+  v.name:SetText(colorName(rec))
+  local sub
+  if rec.out then
+    sub = q.oq ~= 1 and ns.LocalizeText("Each craft makes %s"):format(("%g"):format(q.oq)) or ns.LocalizeText("Each craft makes 1")
+  else
+    sub = ns.LocalizeText("Makes no item to sell (an enchant or a service)")
+  end
+  if rec.learned == false then sub = "|cffee8597" .. ns.LocalizeText("Not learned yet") .. "|r  " .. sub end
+  v.sub:SetText(sub)
+
+  -- The answer
+  if q.profit then
+    v.profitLabel:SetText(ns.LocalizeText("Profit per craft"))
+    v.profit:SetText(signed(q.profit))
+    local how = { ah = "Best: the auction house", vendor = "Best: a vendor", disenchant = "Best: disenchanting it" }
+    v.profitWhy:SetText(ns.LocalizeText(how[q.best] or ""))
+  elseif q.cost and not rec.out then
+    v.profitLabel:SetText(ns.LocalizeText("Cost per craft"))
+    v.profit:SetText(ns.Money(q.cost))
+    v.profitWhy:SetText(ns.LocalizeText("What the materials cost at today's prices"))
+  else
+    v.profitLabel:SetText(ns.LocalizeText("Profit per craft"))
+    v.profit:SetText("|cff8c8c8c?|r")
+    v.profitWhy:SetText(ns.LocalizeText(q.missing and "A material has no price yet: a full scan prices it" or "No price for what it makes yet"))
+  end
+
+  -- Tiles: what one craft brings each way
+  local values = { q.ah, q.vendor, q.de }
+  local kinds = { "ah", "vendor", "disenchant" }
+  for i, t in ipairs(v.tiles) do
+    t:SetShown(rec.out ~= nil)
+    local val = values[i]
+    local counted = (i == 1) or (i == 2 and setting("craftVendor", true)) or (i == 3 and q.deCounts)
+    t.value:SetText(val and ns.MoneyShort(val * q.oq) or "|cff8c8c8c-|r")
+    t.value:SetAlpha(counted and 1 or 0.45)
+    t:SetBest(q.best == kinds[i])
+  end
+
+  -- Materials
+  local y = rec.out and 140 or 88
+  v.matHead:ClearAllPoints(); v.matHead:SetPoint("TOPLEFT", 12, -y)
+  v.matTotal:ClearAllPoints(); v.matTotal:SetPoint("TOPRIGHT", -12, -y)
+  local n = q.crafts
+  v.matHead:SetText(n == 1 and ns.LocalizeText("Materials") or ns.LocalizeText("Materials for %d crafts"):format(n))
+  v.matTotal:SetText(q.cost and ns.Money(q.cost * n) or "|cff8c8c8c?|r")
+  y = y + 18
+  for i, r in ipairs(v.mats) do
+    local m = q.mats[i]
+    r.mat = m
+    if m then
+      r:ClearAllPoints(); r:SetPoint("TOPLEFT", 12, -y)
+      local have = m.have and m.have > 0 and (" |cff8c8c8c(" .. ns.LocalizeText("have %d"):format(m.have) .. ")|r") or ""
+      r.name:SetText(("%d x %s%s"):format(m.qty * n, ns.ItemName(m.id) or ("item " .. m.id), have))
+      local how = (m.made > 0 and "make") or (m.vendor > 0 and m.bought == 0 and "vendor") or (m.cost and "buy") or ""
+      r.how:SetText(how ~= "" and ns.LocalizeText(how) or "")
+      r.cost:SetText(m.cost and ns.Money(m.cost) or "|cffee8597?|r")
+      r:Show()
+      y = y + 17
+    else
+      r:Hide()
+    end
+  end
+  y = y + 8
+
+  -- Details: skill point, sells, learning, prices
+  local used = 0
+  local function line(...) used = used + 1; setLine(v.lines[used], y, ...); y = y + 17 end
+  if q.chance == 0 then
+    line("Skill point", "|cff8c8c8c" .. ns.LocalizeText("none (gray)") .. "|r", "Skill point", "A gray recipe gives no more skill.")
+  elseif q.perPoint then
+    local color = DIFFICULTY[rec.d] and DIFFICULTY[rec.d][4] or ""
+    local est = rec.d == 0 and "" or (" " .. ns.LocalizeText("(estimate)"))
+    line("Skill point", (q.perPoint == 0 and ns.LocalizeText("free: it pays") or ns.Money(q.perPoint)) .. est,
+      "Skill point",
+      ns.LocalizeText("What each skill point costs when you craft this to level: what a craft loses (or costs, if it makes nothing to sell) over the chance of a point. Orange always gives a point; yellow is counted as 3 in 4 and green as 1 in 4, as the game shows only the color (this one is %s)."):format(ns.LocalizeText(color)))
+  end
+  if rec.out and ns.SellSpeed then
+    local sp = ns:SellSpeed(rec.out)
+    if sp then line("Sells", ns:SellSpeedText(sp), "How fast it sells", "From your scans this month: how many leave the auction house a day against how many are listed.") end
+  end
+  if rec.learned == false then
+    local li = ns:RecipeLearnInfo(recipeID, rec.n)
+    line("Learn", (li.skill and (ns.LocalizeText("skill %d"):format(li.skill) .. ", ") or "") .. sourceText(li.source, li.item),
+      "Learning it", "The skill to learn it and where it comes from: what your characters have seen in game first, otherwise original Classic's data (unconfirmed in Forever), or the auction house when its recipe item is listed.")
+    if li.cost then
+      local per = q.profit and q.profit > 0 and q.profit
+      line("Recipe costs", ns.Money(li.cost) .. (per and (" |cff8c8c8c(" .. ns.LocalizeText("pays back after %d crafts"):format(math.ceil(li.cost / per)) .. ")|r") or ""),
+        "Recipe costs", "What its recipe item costs: a vendor's price or the cheapest listed, and how many crafts at today's profit pay for it.")
+    end
+  end
+  local rec2 = rec.out and (ns.db.prices[ns.MarketKey()] or {})[rec.out]
+  if rec2 and rec2.t then line("Prices from", ns.Age(rec2.t), "Prices from", "When the auction house last priced what this recipe makes. A full scan updates every price.") end
+  for i = used + 1, #v.lines do v.lines[i]:Hide() end
+  y = y + 6
+
+  -- Options
+  v.make:ClearAllPoints(); v.make:SetPoint("TOPLEFT", 12, -y)
+  v.make:SetChecked(setting("craftMakeMats", false))
+  y = y + 20
+  v.vendor:ClearAllPoints(); v.vendor:SetPoint("TOPLEFT", 12, -y)
+  v.vendor:SetChecked(setting("craftVendor", true))
+  y = y + 26
+  v.craftsLabel:ClearAllPoints(); v.craftsLabel:SetPoint("TOPLEFT", 12, -(y + 5))
+  v.crafts:ClearAllPoints(); v.crafts:SetPoint("LEFT", v.craftsLabel, "RIGHT", 8, 0)
+  v.crafts:SetValue(state.crafts or 1)
+  v.listPick:SetOptions(listOptions(rec.out))
+  v.listPick:SetValue(state.target)
+  v.listPick:ClearAllPoints(); v.listPick:SetPoint("TOPRIGHT", -12, -y)
+  y = y + 28
+  v.addMats:ClearAllPoints(); v.addMats:SetPoint("TOPLEFT", 12, -y)
+  v.addMats:SetEnabled(#q.mats > 0)
+end
+
+-- Most profit: the open profession's recipes by profit.
+local listRows, listData, listRun = {}, nil, nil
+local function buildListView(f)
+  local v = CreateFrame("Frame", nil, f)
+  v:SetPoint("TOPLEFT", 0, -30)
+  v:SetPoint("BOTTOMRIGHT")
+  v.which = T:Choice(v, { { value = "known", label = ns.LocalizeText("Known") }, { value = "all", label = ns.LocalizeText("All") } }, function(val)
+    state.list = val; refreshList()
+  end)
+  v.which:SetPoint("TOPLEFT", 12, -8)
+  v.which:EnableMouse(true)
+  v.which:SetScript("OnEnter", function(self)
+    tip(self, "Which recipes", "Known: the recipes this character has learned. All: every recipe the game's list holds, the ones not learned yet in gray (the game's Filter decides whether it holds them).")
+  end)
+  v.which:SetScript("OnLeave", hideTip)
+  v.only = T:Check(v, function(self) state.onlyProfit = self:GetChecked(); refreshList() end)
+  v.only.label:SetText(ns.LocalizeText("Only profitable"))
+  v.only:SetPoint("LEFT", v.which, "RIGHT", 12, 0)
+  v.status = text(v, 10, T.dim)
+  v.status:SetPoint("TOPLEFT", 12, -36)
+  v.status:SetWidth(W - 24)
+  v.scroll, v.content = T:Scroll(v)
+  v.scroll:SetPoint("TOPLEFT", 8, -52)
+  v.scroll:SetPoint("BOTTOMRIGHT", -6, 8)
+  return v
+end
+
+local function listRow(content, i)
+  local r = listRows[i]
+  if r then return r end
+  r = CreateFrame("Button", nil, content)
+  r:SetHeight(18)
+  r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+  r.hl:SetAllPoints()
+  r.hl:SetColorTexture(1, 1, 1, 0.06)
+  r.name = text(r, 11)
+  r.name:SetPoint("LEFT", 4, 0)
+  r.name:SetPoint("RIGHT", -84, 0)
+  r.value = text(r, 11, nil, "RIGHT")
+  r.value:SetPoint("RIGHT", -4, 0)
+  r.value:SetWidth(80)
+  r:SetScript("OnClick", function(self)
+    local TS = C_TradeSkillUI
+    if self.id and TS and TS.OpenRecipe then
+      pcall(TS.OpenRecipe, self.id)
+      state.view = "recipe"
+      ns:RefreshCraftPanel()
+    end
+  end)
+  r:SetScript("OnEnter", function(self)
+    local q = self.q
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    ns:TooltipAddLine(self.recName or "?", 1, 1, 1)
+    if q and q.cost then ns:AddTooltipDoubleLine(GameTooltip, "Materials", ns.Money(q.cost), 0.8, 0.8, 0.8, 1, 1, 1) end
+    if q and q.brings then ns:AddTooltipDoubleLine(GameTooltip, "Brings", ns.Money(q.brings), 0.8, 0.8, 0.8, 1, 1, 1) end
+    ns:TooltipAddLine("Click to show it in the profession window", 0.5, 0.83, 0.61)
+    GameTooltip:Show()
+  end)
+  r:SetScript("OnLeave", hideTip)
+  listRows[i] = r
+  return r
+end
+
+local function drawList(v)
+  local rows = {}
+  for _, e in ipairs(listData or {}) do
+    if (state.list == "all" or e.rec.learned ~= false) and (not state.onlyProfit or (e.q.profit or 0) > 0) then rows[#rows + 1] = e end
+  end
+  local w = v.scroll:GetWidth() or 0
+  if w < 50 then w = W - 14 end   -- (not laid out yet the first time)
+  w = w - 12
+  for i, e in ipairs(rows) do
+    local r = listRow(v.content, i)
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", 0, -(i - 1) * 18)
+    r:SetWidth(w)
+    r.id, r.q, r.recName = e.rec.id, e.q, e.rec.n
+    r.name:SetText(colorName(e.rec))
+    r.value:SetText(ns.CraftRowText(e.q, e.rec.learned))
+    r:Show()
+  end
+  for i = #rows + 1, #listRows do listRows[i]:Hide() end
+  v.content:SetHeight(math.max(10, #rows * 18))
+  if v.scroll.UpdateScrollBar then v.scroll:UpdateScrollBar() end
+  if listData then
+    v.status:SetText(#rows == 0 and ns.LocalizeText("Nothing matches. Try All, or untick Only profitable.")
+      or ns.LocalizeText("%d recipes, the most profit first. Click one to show it."):format(#rows))
+  end
+end
+
+local listStamp
+refreshList = function(force)
+  local v = panel and panel.listView
+  if not (v and v:IsShown()) then return end
+  v.which:SetValue(state.list)
+  v.only:SetChecked(state.onlyProfit)
+  local stamp = (ns.ValuesChanges and ns.ValuesChanges() or 0) .. tostring(setting("craftMakeMats", false)) .. tostring(setting("craftVendor", true))
+  if not force and listData and listStamp == stamp then drawList(v); return end
+  if listRun and not listRun.stopped then ns.StopSlices(listRun) end
+  listStamp = stamp
+  v.status:SetText(ns.LocalizeText("Working out every recipe's profit..."))
+  local TS = C_TradeSkillUI
+  local ids = TS and call(TS.GetAllRecipeIDs) or {}
+  if ns.FreshValues then ns.FreshValues() end
+  listRun = ns.RunInSlices("Profession window: most profit", function()
+    local out = {}
+    for _, id in ipairs(ids) do
+      local rec = gameRecipe(id)
+      if rec and rec.r and #rec.r > 0 then
+        local q = ns:RecipeQuote(rec, quoteOpts())
+        if q then out[#out + 1] = { rec = rec, q = q } end
+      end
+      ns.MaybeYield()
+    end
+    local function key(e) return e.q.profit or (e.q.cost and -e.q.cost) or -math.huge end
+    ns.SortInSlices(out, function(a, b) return key(a) > key(b) end)
+    return out
+  end, function(out)
+    listData = out
+    if panel and panel.listView:IsShown() then drawList(panel.listView) end
+  end)
+end
+
+local function showView(view)
+  state.view = view
+  if not panel then return end
+  panel.recipeTab:SetSelected(view == "recipe")
+  panel.listTab:SetSelected(view == "list")
+  panel.recipeView:SetShown(view == "recipe")
+  panel.listView:SetShown(view == "list")
+  if view == "list" then refreshList() else refresh(true) end
+end
+
+local function buildPanel()
+  local pf = ProfessionsFrame
+  local f = CreateFrame("Frame", "ForeverLedgerCraftPanel", pf)
+  f:SetSize(W, 500)
+  f:EnableMouse(true)
+  T:Fill(f, T.bg)
+  T:Border(f)
+  local strip = CreateFrame("Frame", nil, f)
+  strip:SetPoint("TOPLEFT", 1, -1)
+  strip:SetPoint("TOPRIGHT", -1, -1)
+  strip:SetHeight(28)
+  T:Fill(strip, T.header)
+  f.recipeTab = T:Tab(strip, ns.LocalizeText("This recipe"), function() showView("recipe") end)
+  f.recipeTab:SetPoint("LEFT", 4, 0)
+  f.listTab = T:Tab(strip, ns.LocalizeText("Most profit"), function() showView("list") end)
+  f.listTab:SetPoint("LEFT", f.recipeTab, "RIGHT", 0, 0)
+  f.close = T:Button(strip, "x", 22, function()
+    ns.db.settings.craftPanel = false
+    f:Hide()
+    ns:Print("The crafting profits panel is hidden. The Profits button at the profession window's top right brings it back.")
+    if ns.UpdateCraftButton then ns.UpdateCraftButton() end
+  end, 22)
+  f.close:SetPoint("RIGHT", -3, 0)
+  f.close:HookScript("OnEnter", function(self) tip(self, "Hide the panel", "The Profits button at the profession window's top right brings it back.") end)
+  f.close:HookScript("OnLeave", hideTip)
+  T:DecorateWindow(f, nil, strip)
+  f.recipeView = buildRecipeView(f)
+  f.listView = buildListView(f)
+  f.listView:Hide()
+
+  -- The selected recipe and today's prices, checked a few times a second while shown.
+  local wait = 0
+  f:SetScript("OnUpdate", function(_, elapsed)
+    wait = wait - elapsed
+    if wait > 0 then return end
+    wait = 0.25
+    if state.view == "recipe" then refresh() end
+  end)
+  f:SetScript("OnShow", function() shownID = nil; showView(state.view) end)
+  return f
+end
+
+-- A small button on the game's window that shows or hides the panel.
+local button
+local function updateButton()
+  if not button then return end
+  button:SetShown(not setting("craftPanel", true))
+end
+ns.UpdateCraftButton = updateButton
+local function buildButton()
+  local pf = ProfessionsFrame
+  button = T:Button(pf, "Profits", 64, function()
+    ns.db.settings.craftPanel = true
+    updateButton()
+    ns:RefreshCraftPanel()
+  end, 20)
+  button:SetPoint("TOPRIGHT", pf, "TOPRIGHT", -30, -2)
+  button:SetFrameLevel(pf:GetFrameLevel() + 20)
+  button:HookScript("OnEnter", function(self) tip(self, "Crafting profits", "Shows Forever Ledger's panel beside this window: what each recipe costs and brings.") end)
+  button:HookScript("OnLeave", hideTip)
+  updateButton()
+end
+
+refresh = function(force)
+  if not (panel and panel:IsShown() and state.view == "recipe") then return end
+  local id = selectedRecipeID()
+  local stamp = ns.ValuesChanges and ns.ValuesChanges() or 0
+  if not force and id == shownID and stamp == shownStamp then return end
+  shownID, shownStamp = id, stamp
+  fillRecipe(panel.recipeView, id)
+end
+
+-- Places the panel beside the window (past Forever's profession tabs), as tall as it.
+local function place()
+  local pf = ProfessionsFrame
+  panel:ClearAllPoints()
+  panel:SetPoint("TOPLEFT", pf, "TOPRIGHT", rightEdge(pf) + 4, 0)
+  panel:SetHeight(math.max(420, pf:GetHeight() or 500))
+end
+
+function ns:RefreshCraftPanel()
+  local pf = ProfessionsFrame
+  if not (pf and ns.db) then return end
+  if not panel then panel = buildPanel(); buildButton() end
+  updateButton()
+  local on = setting("craftPanel", true) and pf:IsShown()
+  if on then
+    place()
+    if panel:IsShown() then showView(state.view) else panel:Show() end
+  else
+    panel:Hide()
+  end
+end
+
+local function setup()
+  if not (ProfessionsFrame and ns.db) then return end
+  hookRows()
+  ns:RefreshCraftPanel()
+end
+
+-- What /fl api says about the profession window: which parts we found.
+function ns.CraftPanelReport()
+  local list = recipeList()
+  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s"):format(
+    ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
+    selectedRecipeID() and "yes" or "no", (C_TradeSkillUI and C_TradeSkillUI.OpenRecipe) and "yes" or "no")
+end
+
+ns:On("TRADE_SKILL_SHOW", function() C_Timer.After(0, setup) end)
+ns:On("ADDON_LOADED", function(name) if name == "Blizzard_Professions" then C_Timer.After(0, setup) end end)
+-- A craft, a new recipe or a skill point: colors and what's learned change.
+local pending = false
+ns:On("TRADE_SKILL_LIST_UPDATE", function()
+  if pending or not panel then return end
+  pending = true
+  C_Timer.After(0.5, function()
+    pending = false
+    forgetQuotes()
+    redrawRows()
+    if panel:IsShown() then
+      shownID = nil
+      if state.view == "list" then listData = nil; refreshList(true) else refresh(true) end
+    end
+  end)
+end)

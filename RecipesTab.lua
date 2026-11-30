@@ -418,6 +418,7 @@ local function sourceKind(src, fromItem)
   return src.kind
 end
 ns.RecipeSourceKind = sourceKind   -- (tests)
+ns.RecipeBestSource = function(name, classic) return bestSource(name, classic) end   -- (CraftPanel.lua)
 
 -- The tabs: this character's professions (main ones first, then secondary), then
 -- Trainers; every other profession with a recipe book goes in the "Other professions"

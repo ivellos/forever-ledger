@@ -239,6 +239,7 @@ function ns:DisenchantToShoppingList(rows, list, name)
     end
     if completed then e.bought = completed end
     e.done = nil
+    if made[r[1]] and ns:RecipeFor(r[1]) then e.mode = "craft" end
   end
   for i, l in ipairs(ns:ShoppingLists()) do if l == list then ns:SelectShoppingList(i); break end end
   ns:Print(("Added %d %s to shopping list \"%s\" for disenchanting. Check Want and Up to there; the Buy queue buys from the list while Buy from this list in the Buy queue is ticked (/fl lists)."):format(
@@ -251,13 +252,16 @@ end
 -- see what the mats are and add those to the shopping list", with a box for how many).
 -- Adds to what the list already wants; automatic limits are the usual price plus the
 -- list's allowance, typed ones stay. list nil: a new list named after the item.
-function ns:CraftToShoppingList(id, crafts, list)
+-- recipe: the recipe to use ({ r, n }; the profession window's, which may make no item:
+-- id nil), else the one RecipeFor picks. quote: its RecipeQuote, to set made materials to Craft.
+function ns:CraftToShoppingList(id, crafts, list, recipe, quote)
   crafts = tonumber(crafts) or 1
   if crafts ~= crafts or crafts < 1 or crafts > 10000 or crafts ~= math.floor(crafts) then
     return nil, "Choose a whole number of crafts from 1 to 10000."
   end
-  local recipe = id and ns:RecipeFor(id)
+  recipe = recipe or (id and ns:RecipeFor(id))
   if not (recipe and recipe.r and #recipe.r > 0) then return nil, "No recipe known for this item." end
+  local name = (id and ns.ItemName(id)) or recipe.n or (id and ("item " .. id)) or "?"
   if list then
     local exists = false
     for _, l in ipairs(ns:ShoppingLists()) do if l == list then exists = true end end
@@ -271,7 +275,11 @@ function ns:CraftToShoppingList(id, crafts, list)
       end
     end
   end
-  list = list or ns:NewShoppingList(ns.ItemName(id) or ("item " .. id))
+  list = list or ns:NewShoppingList(name)
+  -- (The profession window, Make the materials: the ones worth making are set to Craft,
+  -- so the list wants their own materials.)
+  local made = {}
+  for _, m in ipairs(quote and quote.mats or {}) do if (m.made or 0) > 0 then made[m.id] = true end end
   for _, r in ipairs(recipe.r) do
     local old
     for _, e in ipairs(list.items) do if e.id == r[1] and not e.suffix then old = e; break end end
@@ -283,10 +291,11 @@ function ns:CraftToShoppingList(id, crafts, list)
     end
     if completed then e.bought = completed end
     e.done = nil
+    if made[r[1]] and ns:RecipeFor(r[1]) then e.mode = "craft" end
   end
   for i, l in ipairs(ns:ShoppingLists()) do if l == list then ns:SelectShoppingList(i); break end end
   ns:Print(("Added the materials for %d %s of %s to shopping list \"%s\". Check Want and Up to there (/fl lists)."):format(
-    crafts, crafts == 1 and "craft" or "crafts", ns.ItemName(id) or "?", list.name))
+    crafts, crafts == 1 and "craft" or "crafts", name, list.name))
   if ns.RefreshListsView then ns:RefreshListsView() end
   return list
 end

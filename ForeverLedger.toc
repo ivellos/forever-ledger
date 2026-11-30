@@ -67,5 +67,6 @@ WritsData.lua
 Writs.lua
 QuickDisenchant.lua
 PriceWindow.lua
+CraftPanel.lua
 API.lua
 Probe.lua
