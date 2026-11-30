@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
-- Profession window: each recipe in the game's list shows its profit per craft, and a panel beside the window shows the picked recipe's result on the auction house, from a vendor and by disenchanting, its materials (bought, from a vendor or made), what a skill point costs, how fast it sells, what learning it takes, and Add materials to a shopping list. Options to make materials when that's cheaper and to leave out selling to a vendor; a Most profit list of the profession's recipes. Settings, Profession window.
+- Profession window: each recipe in the game's list shows its profit per craft, and a panel beside the window shows the picked recipe's result on the auction house, from a vendor and by disenchanting, its materials (bought, from a vendor or made), what a skill point costs, how fast it sells, what learning it takes, and Add materials to a shopping list. Options to make materials when that's cheaper and to leave out selling to a vendor; a Most profit list of the profession's recipes, including the ones not learned yet; prices under the materials in the game's recipe details; a Master Chef bonus for Cooking. Settings, Profession window.
 
 ### Changed
 

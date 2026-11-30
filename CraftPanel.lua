@@ -13,9 +13,10 @@ local T = ns.Theme
 --           sells, and Add materials to a shopping list. Most profit: the profession's
 --           recipes by profit; a click selects one in the game's window.
 --   quote:  ns:RecipeQuote (tested).
--- Unlearned recipes: the game's own Filter lists them (Frank's probe: 161 of 262
--- Enchanting recipes). They're priced the same, and the panel adds the skill to learn
--- one, where it comes from, and after how many crafts the recipe pays for itself.
+-- Unlearned recipes: GetAllRecipeIDs holds them (Frank's probe: 161 of 262 Enchanting,
+-- 335 of 471 Tailoring) but Forever's Filter has no option to list them (November 30), so
+-- Most profit's All shows them and a click shows one on the panel: the skill to learn it,
+-- where it comes from, and after how many crafts the recipe pays for itself.
 ---------------------------------------------------------------------------
 
 -- The chance of a skill point by the recipe's color (the game's relative difficulty: 0
@@ -57,7 +58,8 @@ end
 -- craft), out (item made, nil for enchants), d (the game's relative difficulty),
 -- skillUps }. opts = { crafts (1), makeMats (make a material when that's cheaper, from a
 -- recipe one of your characters knows), vendor (false: selling to a vendor doesn't
--- count), withHave (count what you have of each material) }.
+-- count), withHave (count what you have of each material), bonus (extra results, a
+-- fraction: Master Chef) }.
 -- Returns { crafts, oq, mats = { { id, qty (each craft), cost (all crafts), bought,
 -- vendor, made (units), have } }, cost (one craft), missing (a material without a
 -- price), ah, deposit, vendor, de (each item; de: disenchanting it, on average), deCounts
@@ -67,7 +69,9 @@ function ns:RecipeQuote(recipe, opts)
   if not (recipe and recipe.r) then return end
   opts = opts or {}
   local n = math.max(1, math.floor(tonumber(opts.crafts) or 1))
-  local q = { crafts = n, oq = math.max(recipe.oq or 1, 1), out = recipe.out, mats = {} }
+  -- bonus: extra results a craft on average (Master Chef for Cooking, 0.1 = 10% more).
+  local bonus = math.max(0, tonumber(opts.bonus) or 0)
+  local q = { crafts = n, oq = math.max(recipe.oq or 1, 1) * (1 + bonus), bonus = bonus > 0 and bonus or nil, out = recipe.out, mats = {} }
   local sources = {}
   local function src(id)
     local s = sources[id]
@@ -203,17 +207,44 @@ local function gameRecipe(recipeID)
   return rec
 end
 
+-- The open profession is Cooking (skill line 185): Master Chef's extra results count.
+local function cookingOpen()
+  local TS = C_TradeSkillUI
+  local base = TS and call(TS.GetBaseProfessionInfo)
+  if type(base) ~= "table" then return false end
+  return base.professionID == 185 or base.parentProfessionID == 185
+end
+ns.CraftCookingOpen = cookingOpen
+
+-- Which profession the window shows (the Most profit list is redone when it changes).
+local function openProfession()
+  local TS = C_TradeSkillUI
+  local base = TS and call(TS.GetBaseProfessionInfo)
+  if type(base) ~= "table" then return "?" end
+  return tostring(base.professionID or base.professionName or "?")
+end
+
+local function bonusNow()
+  local pct = tonumber(setting("craftCookBonus", 0)) or 0
+  if pct <= 0 or not cookingOpen() then return 0 end
+  return pct / 100
+end
+
 local function quoteOpts(extra)
-  local o = { makeMats = setting("craftMakeMats", false), vendor = setting("craftVendor", true) }
+  local o = { makeMats = setting("craftMakeMats", false), vendor = setting("craftVendor", true), bonus = bonusNow() }
   for k, v in pairs(extra or {}) do o[k] = v end
   return o
+end
+
+local function flagsNow()
+  return tostring(setting("craftMakeMats", false)) .. tostring(setting("craftVendor", true)) .. tostring(bonusNow())
 end
 
 -- Quotes for the rows, kept until a price or a setting changes.
 local quotes, quoteStamp, quoteFlags = {}, nil, nil
 local function quoteFor(recipeID)
   local stamp = ns.ValuesChanges and ns.ValuesChanges() or 0
-  local flags = tostring(setting("craftMakeMats", false)) .. tostring(setting("craftVendor", true))
+  local flags = flagsNow()
   if stamp ~= quoteStamp or flags ~= quoteFlags then quotes, quoteStamp, quoteFlags = {}, stamp, flags end
   local q = quotes[recipeID]
   if q == nil then
@@ -342,6 +373,126 @@ local function selectedRecipeID()
   end
 end
 
+-- A recipe clicked in Most profit (Frank, November 30: the panel jumped back to the game's
+-- selection). It stays on the panel until the game's selection changes or This recipe is
+-- clicked. Recipes in the game's list are selected there too, through the list's own
+-- method; recipes not learned aren't in Forever's list (its Filter has no unlearned
+-- option), so the panel alone shows them.
+local pinned, pinnedFrom
+local function shownRecipeID()
+  local sel = selectedRecipeID()
+  if pinned then
+    if sel == pinned or sel == pinnedFrom then return pinned end
+    pinned, pinnedFrom = nil, nil
+  end
+  return sel
+end
+
+local selectWorks
+local function selectInGame(recipeID)
+  if InCombatLockdown and InCombatLockdown() then return false end
+  local list = recipeList()
+  local TS = C_TradeSkillUI
+  local info = TS and call(TS.GetRecipeInfo, recipeID)
+  if list and list.SelectRecipe and type(info) == "table" then
+    pcall(list.SelectRecipe, list, info, true)
+    if selectedRecipeID() == recipeID then selectWorks = true; return true end
+  end
+  if TS and TS.OpenRecipe then pcall(TS.OpenRecipe, recipeID) end
+  return selectedRecipeID() == recipeID
+end
+
+local function pinRecipe(recipeID)
+  local before = selectedRecipeID()
+  if selectInGame(recipeID) then
+    pinned, pinnedFrom = nil, nil
+  else
+    pinned, pinnedFrom = recipeID, before
+  end
+end
+
+---------------------------------------------------------------------------
+-- Prices beside the game's own materials (Frank, November 30): under each material's name
+-- in the recipe's details, what the amount one craft needs costs and how it's got (bought,
+-- vendor, made). Our own font string on the game's slot; nothing of the game's changes.
+---------------------------------------------------------------------------
+local slotText = setmetatable({}, { __mode = "k" })
+local reagentsFound
+
+-- The game's material slots: { slot, id }.
+local function reagentSlots(form)
+  local out = {}
+  local function add(slot)
+    if type(slot) ~= "table" or not slot.GetReagentSlotSchematic then return end
+    local s = call(slot.GetReagentSlotSchematic, slot)
+    local r = type(s) == "table" and type(s.reagents) == "table" and s.reagents[1]
+    if type(r) == "table" and r.itemID then out[#out + 1] = { slot = slot, id = r.itemID } end
+  end
+  if type(form.reagentSlots) == "table" then
+    for _, group in pairs(form.reagentSlots) do
+      if type(group) == "table" then for _, slot in ipairs(group) do add(slot) end end
+    end
+  end
+  if #out == 0 and form.reagentSlotPool and form.reagentSlotPool.EnumerateActive then
+    pcall(function() for slot in form.reagentSlotPool:EnumerateActive() do add(slot) end end)
+  end
+  return out
+end
+
+local function priceReagents()
+  local pf = ProfessionsFrame
+  local form = pf and pf.CraftingPage and pf.CraftingPage.SchematicForm
+  if not form then return end
+  for _, fs in pairs(slotText) do fs:Hide() end
+  if not setting("craftReagents", true) then return end
+  local id = selectedRecipeID()
+  local q = id and quoteFor(id)
+  if not q then return end
+  local byId = {}
+  for _, m in ipairs(q.mats) do byId[m.id] = m end
+  local slots = reagentSlots(form)
+  if #slots > 0 then reagentsFound = true end
+  for _, s in ipairs(slots) do
+    local m = byId[s.id]
+    if m then
+      local fs = slotText[s.slot]
+      if not fs then
+        fs = s.slot:CreateFontString(nil, "OVERLAY")
+        T:Font(fs, 10)
+        local anchor = s.slot.Name or s.slot.Button or s.slot
+        if anchor == s.slot then fs:SetPoint("BOTTOMRIGHT", s.slot, "BOTTOMRIGHT", -2, 2)
+        else fs:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -1) end
+        slotText[s.slot] = fs
+      end
+      local how = (m.made > 0 and "make") or (m.vendor > 0 and m.bought == 0 and "vendor") or nil
+      fs:SetText((m.cost and ns.Money(m.cost) or "|cffee8597?|r") .. (how and (" |cff8c8c8c" .. ns.LocalizeText(how) .. "|r") or ""))
+      fs:Show()
+    end
+  end
+end
+local function safePriceReagents()
+  local ok, err = pcall(priceReagents)
+  if not ok and not reported then
+    reported = true
+    C_Timer.After(0, function() geterrorhandler()(err) end)
+  end
+end
+
+ns.RedrawCraftRows = function() redrawRows(); safePriceReagents() end
+
+-- After the game fills in a recipe's details (its own Init, then a frame for the slots to
+-- be laid out). Also redone when the panel follows the selection and when prices change.
+local hookedForm
+local function hookReagents()
+  local pf = ProfessionsFrame
+  local form = pf and pf.CraftingPage and pf.CraftingPage.SchematicForm
+  if not form or hookedForm == form then return end
+  hookedForm = form
+  local function later() C_Timer.After(0, safePriceReagents) end
+  if form.Init then hooksecurefunc(form, "Init", later) end
+  form:HookScript("OnShow", later)
+end
+
 -- How far the window's own parts reach past its right edge (Forever's profession tabs).
 local function rightEdge(pf)
   local right = pf:GetRight()
@@ -363,15 +514,24 @@ local function text(parent, size, color, justify)
   return fs
 end
 
+-- The panel sits at the window's right, often near the screen's edge: tooltips go to the
+-- left when there's no room on the right (Frank's screenshot: cut off at the edge).
+local function side()
+  local right = panel and panel:GetRight()
+  local screen = UIParent and UIParent:GetRight()
+  if right and screen and right + 260 > screen then return "ANCHOR_LEFT" end
+  return "ANCHOR_RIGHT"
+end
+
 local function tip(owner, title, body, anchor)
-  GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+  GameTooltip:SetOwner(owner, anchor or side())
   ns:TooltipAddLine(title, 1, 1, 1)
   if body then ns:TooltipAddLine(body, 0.8, 0.8, 0.8, true) end
   GameTooltip:Show()
 end
 local function hideTip() GameTooltip:Hide() end
 
-local refresh, refreshList
+local refresh, refreshList, showView
 
 local function makeTile(parent, label)
   local t = CreateFrame("Frame", nil, parent)
@@ -406,7 +566,7 @@ local function buildRecipeView(f)
   T:Border(v.icon, { 1, 1, 1, 0.25 })
   v.icon:SetScript("OnEnter", function(self)
     if not v.out then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(self, side())
     GameTooltip:SetItemByID(v.out)
     GameTooltip:Show()
   end)
@@ -472,7 +632,7 @@ local function buildRecipeView(f)
     r:SetScript("OnEnter", function(self)
       local m = self.mat
       if not m then return end
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetOwner(self, side())
       GameTooltip:SetItemByID(m.id)
       local parts = {}
       if m.bought > 0 then parts[#parts + 1] = ns.LocalizeText("%d bought on the auction house"):format(m.bought) end
@@ -492,7 +652,7 @@ local function buildRecipeView(f)
 
   -- Details, then options
   v.lines = {}
-  for i = 1, 4 do
+  for i = 1, 6 do
     local l = CreateFrame("Frame", nil, v)
     l:SetSize(W - 24, 16)
     l.label = text(l, 11, T.dim)
@@ -615,6 +775,9 @@ local function fillRecipe(v, recipeID)
     sub = ns.LocalizeText("Makes no item to sell (an enchant or a service)")
   end
   if rec.learned == false then sub = "|cffee8597" .. ns.LocalizeText("Not learned yet") .. "|r  " .. sub end
+  if pinned == recipeID and selectedRecipeID() ~= recipeID then
+    sub = sub .. "  |cff8c8c8c" .. ns.LocalizeText("(from Most profit)") .. "|r"
+  end
   v.sub:SetText(sub)
 
   -- The answer
@@ -699,6 +862,11 @@ local function fillRecipe(v, recipeID)
   end
   local rec2 = rec.out and (ns.db.prices[ns.MarketKey()] or {})[rec.out]
   if rec2 and rec2.t then line("Prices from", ns.Age(rec2.t), "Prices from", "When the auction house last priced what this recipe makes. A full scan updates every price.") end
+  if cookingOpen() then
+    local pct = tonumber(setting("craftCookBonus", 0)) or 0
+    line("Master Chef", pct > 0 and ns.LocalizeText("+%d%% results counted"):format(pct) or ("|cff8c8c8c" .. ns.LocalizeText("not counted") .. "|r"),
+      "Master Chef", "The Legacy perk's extra Cooking results: set your bonus in Settings, Profession window, and each craft counts that much more food.")
+  end
   for i = used + 1, #v.lines do v.lines[i]:Hide() end
   y = y + 6
 
@@ -732,7 +900,7 @@ local function buildListView(f)
   v.which:SetPoint("TOPLEFT", 12, -8)
   v.which:EnableMouse(true)
   v.which:SetScript("OnEnter", function(self)
-    tip(self, "Which recipes", "Known: the recipes this character has learned. All: every recipe the game's list holds, the ones not learned yet in gray (the game's Filter decides whether it holds them).")
+    tip(self, "Which recipes", "Known: the recipes this character has learned. All: every recipe of this profession, the ones not learned yet in gray. Click one for its details: the cost to learn it and where it comes from.")
   end)
   v.which:SetScript("OnLeave", hideTip)
   v.only = T:Check(v, function(self) state.onlyProfit = self:GetChecked(); refreshList() end)
@@ -762,20 +930,17 @@ local function listRow(content, i)
   r.value:SetPoint("RIGHT", -4, 0)
   r.value:SetWidth(80)
   r:SetScript("OnClick", function(self)
-    local TS = C_TradeSkillUI
-    if self.id and TS and TS.OpenRecipe then
-      pcall(TS.OpenRecipe, self.id)
-      state.view = "recipe"
-      ns:RefreshCraftPanel()
-    end
+    if not self.id then return end
+    pinRecipe(self.id)
+    showView("recipe")
   end)
   r:SetScript("OnEnter", function(self)
     local q = self.q
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(self, side())
     ns:TooltipAddLine(self.recName or "?", 1, 1, 1)
     if q and q.cost then ns:AddTooltipDoubleLine(GameTooltip, "Materials", ns.Money(q.cost), 0.8, 0.8, 0.8, 1, 1, 1) end
     if q and q.brings then ns:AddTooltipDoubleLine(GameTooltip, "Brings", ns.Money(q.brings), 0.8, 0.8, 0.8, 1, 1, 1) end
-    ns:TooltipAddLine("Click to show it in the profession window", 0.5, 0.83, 0.61)
+    ns:TooltipAddLine("Click for its details", 0.5, 0.83, 0.61)
     GameTooltip:Show()
   end)
   r:SetScript("OnLeave", hideTip)
@@ -806,17 +971,19 @@ local function drawList(v)
   if v.scroll.UpdateScrollBar then v.scroll:UpdateScrollBar() end
   if listData then
     v.status:SetText(#rows == 0 and ns.LocalizeText("Nothing matches. Try All, or untick Only profitable.")
-      or ns.LocalizeText("%d recipes, the most profit first. Click one to show it."):format(#rows))
+      or ns.LocalizeText("%d recipes, most profit first"):format(#rows))
   end
 end
 
-local listStamp
+local listStamp, listProf
 refreshList = function(force)
   local v = panel and panel.listView
   if not (v and v:IsShown()) then return end
   v.which:SetValue(state.list)
   v.only:SetChecked(state.onlyProfit)
-  local stamp = (ns.ValuesChanges and ns.ValuesChanges() or 0) .. tostring(setting("craftMakeMats", false)) .. tostring(setting("craftVendor", true))
+  local prof = openProfession()
+  local stamp = (ns.ValuesChanges and ns.ValuesChanges() or 0) .. flagsNow() .. prof
+  listProf = prof
   if not force and listData and listStamp == stamp then drawList(v); return end
   if listRun and not listRun.stopped then ns.StopSlices(listRun) end
   listStamp = stamp
@@ -843,7 +1010,7 @@ refreshList = function(force)
   end)
 end
 
-local function showView(view)
+showView = function(view)
   state.view = view
   if not panel then return end
   panel.recipeTab:SetSelected(view == "recipe")
@@ -865,7 +1032,7 @@ local function buildPanel()
   strip:SetPoint("TOPRIGHT", -1, -1)
   strip:SetHeight(28)
   T:Fill(strip, T.header)
-  f.recipeTab = T:Tab(strip, ns.LocalizeText("This recipe"), function() showView("recipe") end)
+  f.recipeTab = T:Tab(strip, ns.LocalizeText("This recipe"), function() pinned, pinnedFrom = nil, nil; showView("recipe") end)
   f.recipeTab:SetPoint("LEFT", 4, 0)
   f.listTab = T:Tab(strip, ns.LocalizeText("Most profit"), function() showView("list") end)
   f.listTab:SetPoint("LEFT", f.recipeTab, "RIGHT", 0, 0)
@@ -889,7 +1056,8 @@ local function buildPanel()
     wait = wait - elapsed
     if wait > 0 then return end
     wait = 0.25
-    if state.view == "recipe" then refresh() end
+    if state.view == "recipe" then refresh()
+    elseif listProf and listProf ~= openProfession() then refreshList(true) end
   end)
   f:SetScript("OnShow", function() shownID = nil; showView(state.view) end)
   return f
@@ -918,11 +1086,12 @@ end
 
 refresh = function(force)
   if not (panel and panel:IsShown() and state.view == "recipe") then return end
-  local id = selectedRecipeID()
-  local stamp = ns.ValuesChanges and ns.ValuesChanges() or 0
+  local id = shownRecipeID()
+  local stamp = (ns.ValuesChanges and ns.ValuesChanges() or 0) .. flagsNow()
   if not force and id == shownID and stamp == shownStamp then return end
   shownID, shownStamp = id, stamp
   fillRecipe(panel.recipeView, id)
+  safePriceReagents()
 end
 
 -- Places the panel beside the window (past Forever's profession tabs), as tall as it.
@@ -950,15 +1119,17 @@ end
 local function setup()
   if not (ProfessionsFrame and ns.db) then return end
   hookRows()
+  hookReagents()
   ns:RefreshCraftPanel()
 end
 
 -- What /fl api says about the profession window: which parts we found.
 function ns.CraftPanelReport()
   local list = recipeList()
-  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s"):format(
+  local listSelect = (list and list.SelectRecipe) and (selectWorks and "yes" or "found") or "no"
+  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
-    selectedRecipeID() and "yes" or "no", (C_TradeSkillUI and C_TradeSkillUI.OpenRecipe) and "yes" or "no")
+    selectedRecipeID() and "yes" or "no", listSelect, reagentsFound and "yes" or (hookedForm and "not seen yet" or "no"), openProfession())
 end
 
 ns:On("TRADE_SKILL_SHOW", function() C_Timer.After(0, setup) end)
@@ -972,6 +1143,7 @@ ns:On("TRADE_SKILL_LIST_UPDATE", function()
     pending = false
     forgetQuotes()
     redrawRows()
+    safePriceReagents()
     if panel:IsShown() then
       shownID = nil
       if state.view == "list" then listData = nil; refreshList(true) else refresh(true) end
