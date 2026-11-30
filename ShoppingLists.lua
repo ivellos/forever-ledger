@@ -239,7 +239,6 @@ function ns:DisenchantToShoppingList(rows, list, name)
     end
     if completed then e.bought = completed end
     e.done = nil
-    if made[r[1]] and ns:RecipeFor(r[1]) then e.mode = "craft" end
   end
   for i, l in ipairs(ns:ShoppingLists()) do if l == list then ns:SelectShoppingList(i); break end end
   ns:Print(("Added %d %s to shopping list \"%s\" for disenchanting. Check Want and Up to there; the Buy queue buys from the list while Buy from this list in the Buy queue is ticked (/fl lists)."):format(
