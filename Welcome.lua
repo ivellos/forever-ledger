@@ -173,14 +173,15 @@ end
 -- { ..., fix = true } a fix (a wrench). The small ones share one card.
 ---------------------------------------------------------------------------
 ns.WHATS_NEW = {
-  version = "0.30.0",
+  version = "0.31.0",
   lines = {
-    { "Prices hour by hour: the price window shows today and this week hour by hour, with every range from Today to a Year in one dropdown.", major = true },
-    { "Sessions on their own: each login and each day are recorded without starting a session, listed in the Ledger's Sessions; or have a session start when you log in.", major = true },
-    { "Move the auction house window: drag it by its top edge; each character keeps its own spot, and right-click puts it back." },
-    { "Scroll anywhere: a How to buy dropdown on the Buy tab: click to buy, scroll to buy, or for Vendor flips scroll anywhere on screen while there's something to buy." },
-    { "Crates and writs: how many of each crate you have, with filters, Favor by crate level and kind, and each writ order checked against the game." },
-    { "Every language: crates, trainers, map pins and enchants now work on clients in any language.", fix = true },
+    { "Tooltips, rebuilt: short, with Shift for the details; on a stack, each and the whole stack side by side.", major = true },
+    { "Craft it and recipes: the profit when one of your characters can craft an item; on recipes, who knows it, who can learn it and when it pays for itself." },
+    { "Prices for CraftProfit: Forever Ledger is one of CraftProfit's price sources, with your own scans." },
+    { "Hours from your other account: with sync on, the last week's hour-by-hour prices fill in from your other account." },
+    { "Gaps in price graphs: a dotted line holds the last price where scans are far apart.", change = true },
+    { "Hidden game text: no more secret string value errors from tooltips, trainers, item links or the chat window.", fix = true },
+    { "Smoother sync: no stutter when your other account comes online after a long time apart.", fix = true },
   },
 }
 

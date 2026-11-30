@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-29
+
+### Highlights
+- Δ **Tooltips, rebuilt**: short, with Shift for the details; on a stack, each and the whole stack side by side.
+- + **Craft it and recipes**: the profit when one of your characters can craft an item; on recipes, who knows it, who can learn it and when it pays for itself.
+- + **Prices for CraftProfit**: Forever Ledger is one of CraftProfit's price sources, with your own scans.
+- + **Hours from your other account**: with sync on, the last week's hour-by-hour prices fill in from your other account.
+- ~ **Gaps in price graphs**: a dotted line holds the last price where scans are far apart.
+- ✓ **Hidden game text**: no more "secret string value" errors from tooltips, trainers, item links or the chat window.
+- ✓ **Smoother sync**: no stutter when your other account comes online after a long time apart.
+
 ### Added
 
 - **Prices for CraftProfit**: with CraftProfit installed, Forever Ledger is one of its price sources (pick Forever Ledger in its Price source setting), so its crafting profits can use your own scans. Settings, Global settings, Prices turns it off.
@@ -16,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Tooltips, rebuilt**: short by default (the auction house's cheapest and usual price, what it's worth to you, the best way to use it), with Shift for the details. On a stack, every price shows each and the whole stack, lined up in two columns. New: **Craft it**, the profit on each craft when one of your characters can make the item, and on recipes who knows it, who can learn it and after how many crafts it pays for itself. Price history moved from Ctrl into the Shift details. Settings, Tooltips: Tooltip size is now Short, Shift for details or Everything at once.
 - Price window graphs: where scans are far apart, a dotted line holds the last price until the next scan and on to now, instead of loose dots, and a thin strip under the day and week graphs marks the hours that had a scan.
+
 ### Fixed
 
 - No more "string conversion on a secret string value" errors when the game hides a tooltip line, a trainer's title or an item link from addons: Forever Ledger now skips what it can't read.
