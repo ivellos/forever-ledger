@@ -26,7 +26,8 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 - **Your auctions**: in the addon since 0.12.0 (undercut alerts, Cancel next undercut, sold and gold on the way), and what sold while you were away since 0.14.0.
 - **Vendor or auction house?**: in the addon since 0.24.0 as the sell suggestion in your bags' tooltips (keep, vendor, auction house, or disenchant). Next: the same on the Sell tab for everything in your bags at once, with a one-click list to vendor the rest.
 - **Deals per stat version**: judge "of the Monkey" against other Monkey versions, not the item as a whole.
-- **Which recipes are worth buying**: a recipe's cost (gold or Merchant's Favor) against its profit per craft and how often you'd make it.
+- **Which recipes are worth buying**: in the addon since 0.31.0 in recipe tooltips (who knows it, who can learn it, the profit per craft and after how many crafts it pays for itself). Next: recipes bought with Merchant's Favor, and how often you'd make it.
+- **Best times to buy and sell**: from the hour-by-hour prices, which hours and days an item is usually cheapest and dearest, and which way its price is heading. Collecting the data since 0.31.0; shown once there are a few weeks of it.
 - **Price gaps**: materials whose cheapest few listings sit far below the next price, to buy and relist just under it, in their own view in the Buy window.
 - **Sell chance**: how likely an item is to sell rather than expire, worked out from your own scans (no app or account), and your own sale rate: of what you posted in the last week, how much sold, expired or was cancelled.
 - **Market movers**: items whose price jumped or crashed since the last patch.
@@ -52,6 +53,7 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 
 ## Professions
 
+- **Crafting profits in the profession window**: each recipe's cost to make at today's prices, what it sells for and the profit, beside the recipe list, with which of your characters can make it.
 - **Craftsman's Writs**: in the addon since 0.27.0 (every order, the cheapest way to fill it and the cost per reputation, with a shopping list). Next: the orders read from the game's own data instead of player guides.
 - **Enchant ratings**: which enchants are worth making and selling.
 - **Trainers**: pin the nearest trainer of the tier you need.
@@ -68,6 +70,7 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 - **Scan status you can see**: a clearer sign of when a scan is running and when it's done, wherever you are (a player's suggestion).
 - **AHledger prices**: in the addon since 0.27.0: with the AHledger addon installed, its prices fill in where your own scans are missing or old, credited wherever they're used.
 - **Plays nice with Auctionator and TSM**: features they already cover are switched off when they're installed, with a one-time message saying what and how to turn them back on. Later also Leatrix Plus and ForeverForge, for auto-selling and sniping.
+- **Prices for CraftProfit**: in the addon since 0.31.0: Forever Ledger is one of CraftProfit's price sources, with your own scans.
 - **Prices for other addons' lists**: what GearQuest's suggested upgrades cost on the auction house right now, and what Dungeon Journal's boss loot is worth per run, when those addons are installed.
 - **A new look and a new Settings window**: in the addon since 0.14.0 (three themes, accent colors, Size, the new Settings with profiles). Next: looks based on WoW Forever's own windows and on Blizzard's.
 - **Shopping list** across shuffles.

@@ -29,7 +29,7 @@ local function historyLines(tt, id)
     lo, hi = math.min(lo or d[3], d[3]), math.max(hi or d[3], d[3])
   end
   ns:AddTooltipLine(tt, "Price history", LR, LG, LB)
-  ns:AddTooltipDoubleLine(tt, "  typical, last " .. #days .. (#days == 1 and " day" or " days"),
+  ns:AddTooltipDoubleLine(tt, "  Typical, last " .. #days .. (#days == 1 and " day" or " days"),
     lo == hi and ns.Money(lo) or (ns.Money(lo) .. " to " .. ns.Money(hi)), 0.7, 0.7, 0.7, 1, 1, 1)
   -- Trend: the last 3 days' typical price against the days before them.
   if #days >= 5 then
@@ -41,13 +41,13 @@ local function historyLines(tt, id)
     local text, r, g, b = "steady", 0.7, 0.7, 0.7
     if change >= 0.1 then text, r, g, b = ("rising, %d%% up"):format(change * 100 + 0.5), 0.5, 0.83, 0.61
     elseif change <= -0.1 then text, r, g, b = ("falling, %d%% down"):format(-change * 100 + 0.5), 1, 0.5, 0.4 end
-    ns:AddTooltipDoubleLine(tt, "  trend", text, 0.7, 0.7, 0.7, r, g, b)
+    ns:AddTooltipDoubleLine(tt, "  Trend", text, 0.7, 0.7, 0.7, r, g, b)
   end
   -- (The usual price is in the short part above: Frank's screenshot, November 29.)
   local stats = ns.PriceStats and ns:PriceStats(id, "month")
   if stats then
     if stats.listed then
-      ns:AddTooltipDoubleLine(tt, "  usually listed", tostring(math.floor(stats.listed + 0.5)), 0.7, 0.7, 0.7, 1, 1, 1)
+      ns:AddTooltipDoubleLine(tt, "  Usually listed", tostring(math.floor(stats.listed + 0.5)), 0.7, 0.7, 0.7, 1, 1, 1)
     end
   end
   -- Lowest ever: the all-time record only gets finished days, so today's (and the
@@ -57,7 +57,7 @@ local function historyLines(tt, id)
   for _, d in ipairs(days) do allLow = math.min(allLow or d[2], d[2]) end
   local rec = (ns.db.prices[ns.MarketKey()] or {})[id]
   if rec and rec.m and not rec.none then allLow = math.min(allLow or rec.m, rec.m) end
-  if allLow then ns:AddTooltipDoubleLine(tt, "  lowest ever seen", ns.Money(allLow), 0.7, 0.7, 0.7, 1, 1, 1) end
+  if allLow then ns:AddTooltipDoubleLine(tt, "  Lowest ever seen", ns.Money(allLow), 0.7, 0.7, 0.7, 1, 1, 1) end
 end
 
 ---------------------------------------------------------------------------
@@ -438,7 +438,7 @@ local function recipeLines(tt, id)
     local per = q.profit * q.oq
     if cost and per > 0 then
       local n = math.ceil(cost / per)
-      ns:AddTooltipDoubleLine(tt, "  pays for itself after", ns.LocalizeText(n == 1 and "%d craft" or "%d crafts"):format(n), 0.7, 0.7, 0.7, 1, 1, 1)
+      ns:AddTooltipDoubleLine(tt, "  Pays for itself after", ns.LocalizeText(n == 1 and "%d craft" or "%d crafts"):format(n), 0.7, 0.7, 0.7, 1, 1, 1)
     end
   end
 end

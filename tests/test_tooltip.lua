@@ -137,7 +137,7 @@ T.test("Tooltip: a recipe is valued by what it uses, found by its name in any sp
     local q = ns:CraftQuote(CLOAK, nil, nil, false, { r = { { DEAR, 1 } }, oq = 1 })
     T.ok(q and q.profit < 0, "the fancy cape loses money")
     T.ok(makes and has(makes[2], "-" .. ns.Money(-q.profit)), "the recipe's own loss, not the cheap route's profit")
-    T.eq(line(tt, "pays for itself"), nil, "a losing recipe never pays for itself")
+    T.eq(line(tt, "Pays for itself"), nil, "a losing recipe never pays for itself")
   end)
   _G.GetItemInfoInstant = oldInstant
   ns.db.recipeBook.Leatherworking = nil
