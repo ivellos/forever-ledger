@@ -30,7 +30,6 @@ The first path is where the game looks for addons. The second is where GitHub De
 | `Tooltip.lua` | Extra lines on item tooltips |
 | `UI.lua` | The ledger window and text windows |
 | `API.lua` | `ForeverLedgerAPI`: prices for other addons |
-| `CraftProfitSource.lua` | Forever Ledger in CraftProfit's list of price sources |
 
 ## Prices for other addons
 
@@ -49,8 +48,6 @@ The first path is where the game looks for addons. The second is where GitHub De
 | `RegisterForUpdate(name, fn)` | calls `fn()` after Forever Ledger saves new prices: once saving has stopped for 3 seconds, and at most every 30 seconds. `name` is your addon's name; registering it again replaces the function. `UnregisterForUpdate(name)` stops it |
 
 `ForeverLedgerAPI.version` is 1; a change that breaks callers raises it. Functions added later keep version 1, so check that one exists before calling it (`GetVendorPrice`, `GetSoldPerDay`, `GetVersionPrice` and `RegisterForUpdate` came in after 0.30.0).
-
-CraftProfit: Forever Ledger adds itself to CraftProfit's price sources (`CraftProfitSource.lua`, built on these functions), players can turn it off in Settings, Global settings, Prices ("Prices for CraftProfit").
 
 ## Text in other languages
 

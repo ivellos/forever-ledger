@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Removed
+
+- Prices for CraftProfit (added in 0.31.0): Forever Ledger is building crafting profits of its own instead, in the tooltips now and in the profession window next.
+
 ## [0.31.0] - 2026-11-29
 
 ### Highlights

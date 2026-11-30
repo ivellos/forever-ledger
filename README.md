@@ -68,7 +68,7 @@
 - **Your language:** text in Simplified Chinese and Russian so far, with more languages welcome ([how to translate](https://github.com/ivellos/forever-ledger/blob/main/docs/TRANSLATING.md)), and every part that reads the game works on clients in any language.
 - **Move the auction house window:** drag it by its top edge; each character keeps its own spot.
 - **Settings profiles:** characters can share a set of settings or each have their own; export a profile for a friend.
-- **Works with AHledger, Auctionator, TSM and Auctioneer** prices and full scans, is a price source for CraftProfit, switches off what they (or ForeverForge) already show, and looks at home with EllesmereUI. Other addons can read your scanned prices too ([for addon authors](https://github.com/ivellos/forever-ledger/blob/main/docs/DEVELOPING.md)).
+- **Works with AHledger, Auctionator, TSM and Auctioneer** prices and full scans, switches off what they (or ForeverForge) already show, and looks at home with EllesmereUI. Other addons can read your scanned prices too ([for addon authors](https://github.com/ivellos/forever-ledger/blob/main/docs/DEVELOPING.md)).
 - **Two accounts?** Live sync shares prices, price history and recipes between them while both are online, and your gold, sales, bags and bank if you like. Remove characters you no longer have in Settings.
 - **Update notice:** hear from your guild or group when a newer version is out.
 

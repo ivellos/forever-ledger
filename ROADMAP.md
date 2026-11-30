@@ -70,7 +70,6 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 - **Scan status you can see**: a clearer sign of when a scan is running and when it's done, wherever you are (a player's suggestion).
 - **AHledger prices**: in the addon since 0.27.0: with the AHledger addon installed, its prices fill in where your own scans are missing or old, credited wherever they're used.
 - **Plays nice with Auctionator and TSM**: features they already cover are switched off when they're installed, with a one-time message saying what and how to turn them back on. Later also Leatrix Plus and ForeverForge, for auto-selling and sniping.
-- **Prices for CraftProfit**: in the addon since 0.31.0: Forever Ledger is one of CraftProfit's price sources, with your own scans.
 - **Prices for other addons' lists**: what GearQuest's suggested upgrades cost on the auction house right now, and what Dungeon Journal's boss loot is worth per run, when those addons are installed.
 - **A new look and a new Settings window**: in the addon since 0.14.0 (three themes, accent colors, Size, the new Settings with profiles). Next: looks based on WoW Forever's own windows and on Blizzard's.
 - **Shopping list** across shuffles.

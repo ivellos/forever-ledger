@@ -1,5 +1,5 @@
 -- ForeverLedgerAPI's later functions (vendor prices, sell speed, gear versions, the update
--- notice) and Forever Ledger as a price source in CraftProfit (CraftProfitSource.lua).
+-- notice).
 local T = ...
 local ns, S = T.ns, T.S
 local api = ForeverLedgerAPI
@@ -111,71 +111,5 @@ T.test("API: a listener that unregisters itself doesn't make the next one miss t
   api.UnregisterForUpdate("OneShot")
   api.UnregisterForUpdate("Next")
   api.UnregisterForUpdate("Last")
-  assert(ok, err)
-end)
-
--- A stand-in for CraftProfit's list of price sources.
-local function fakeCraftProfit()
-  local fired = {}
-  local sources = { list = {}, byKey = {} }
-  function sources:Register(def)
-    if self.byKey[def.key] then return end
-    self.byKey[def.key] = def
-    table.insert(self.list, def)
-  end
-  CraftProfit = { settings = { saleBasis = "min" }, Sources = sources,
-    Fire = function(_, event, key) fired[#fired + 1] = event .. ":" .. key end }
-  return sources, fired
-end
-
-T.test("CraftProfit: Forever Ledger is added to its price sources, with our own scans", function()
-  prices()
-  local sources, fired = fakeCraftProfit()
-  local ok, err = pcall(function()
-    T.ok(ns:AddCraftProfitSource(), "added")
-    local def = sources.byKey.foreverledger
-    T.ok(def, "in the list")
-    T.eq(def.name, "Forever Ledger")
-    T.ok(def:IsAvailable(), "available")
-    T.ok(def:HasData(), "has prices")
-    T.eq(def:GetCostPrice(LEATHER), 40, "cost: the cheapest")
-    T.eq(def:GetSalePrice(LEATHER), 40, "sale: the cheapest, as CraftProfit's min setting")
-    T.eq(def:GetAge(LEATHER), 600, "age in seconds")
-    T.eq(def:GetCostPrice(COPIED), nil, "never another addon's price")
-    T.eq(def:GetCostPrice(GONE), nil, "none listed: no cost")
-    with("UsualPrice", function(_, id) if id == LEATHER or id == GONE then return 55, 7 end end, function()
-      T.eq(def:GetSalePrice(GONE), 55, "none listed: the usual price")
-      CraftProfit.settings.saleBasis = "market"
-      T.eq(def:GetSalePrice(LEATHER), 55, "CraftProfit's market setting: the usual price")
-    end)
-    ns.PricesChanged()
-    T.runTimers()
-    T.same(fired, { "PRICES_UPDATED:foreverledger" }, "CraftProfit hears about new prices")
-    ns.db.settings.shareCraftProfit = false
-    T.ok(not def:IsAvailable(), "turned off in Settings")
-    T.eq(def:GetCostPrice(LEATHER), nil, "and gives no prices")
-    T.ok(ns:CraftProfitSourceState():find("turned off", 1, true), "/fl api says so")
-    ns.db.settings.shareCraftProfit = true
-    T.ok(ns:AddCraftProfitSource(), "adding again is harmless")
-    T.eq(#sources.list, 1, "listed once")
-  end)
-  api.UnregisterForUpdate("CraftProfit")
-  CraftProfit = nil
-  assert(ok, err)
-end)
-
-T.test("CraftProfit: an error of ours doesn't reach CraftProfit", function()
-  prices()
-  local sources = fakeCraftProfit()
-  local ok, err = pcall(function()
-    ns:AddCraftProfitSource()
-    local def = sources.byKey.foreverledger
-    with("MarketKey", function() error("broken") end, function()
-      T.eq(def:GetCostPrice(LEATHER), nil, "nothing, no error")
-      T.eq(def:HasData(), nil, "nothing, no error")
-    end)
-  end)
-  api.UnregisterForUpdate("CraftProfit")
-  CraftProfit = nil
   assert(ok, err)
 end)
