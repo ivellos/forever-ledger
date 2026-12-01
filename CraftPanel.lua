@@ -1159,32 +1159,101 @@ dockBar = function(to)
   bar:SetPoint("BOTTOMLEFT", to, "BOTTOMRIGHT")
 end
 
--- Under the lowest tab on the strip (the game's and other addons'), the same size and
--- spacing as the game's tabs.
-local function placeTab(bar)
-  local lowest, anchor, prevTop, step, size
-  local function consider(t)
-    local tp = t:GetTop()
-    if tp and (not lowest or tp < lowest) then lowest, anchor = tp, t end
+-- Tab-sized frames standing in a column beside the window: other addons' tabs that
+-- aren't on the strip (Frank's screenshot: a book tab that covered ours) and the game's
+-- extras (the ? under the profession tabs). Each frame is checked in a pcall: some are
+-- forbidden to addons.
+local function columnFrames(left, right, top, bottom)
+  local found = {}
+  if not EnumerateFrames then return found end
+  local function check(f)
+    if f == tab or f == panel or f == ProfessionsFrame or not f:IsVisible() then return end
+    local l, t, w, h = f:GetLeft(), f:GetTop(), f:GetWidth(), f:GetHeight()
+    if l and t and l >= left and l <= right and t <= top + 4 and t >= bottom
+      and w > 20 and w < 80 and h > 20 and h < 80 then
+      found[#found + 1] = f
+    end
   end
+  local f, n = EnumerateFrames(), 0
+  while f and n < 30000 do
+    n = n + 1
+    pcall(check, f)
+    f = EnumerateFrames(f)
+  end
+  return found
+end
+
+-- Where the game's tabs stand, from the strip's left edge: x, the gap between two tabs,
+-- the tabs' size, and the shown ones.
+local function gameTabs(bar)
+  local shown, prevTop, step, size, x = {}
   for _, key in ipairs(FOREVER_TABS) do
     local t = ProfessionsFrame["Professions" .. key .. "Tab"]
-    if t and t.IsShown and t:IsShown() and t:GetTop() then
+    if t and t.IsShown and t:IsShown() and t:GetTop() and t:GetLeft() then
       if prevTop and not step then step = prevTop - t:GetTop() end
       prevTop = t:GetTop()
       size = size or t:GetWidth()
-      consider(t)
+      x = x or (t:GetLeft() - (bar:GetLeft() or 0))
+      shown[#shown + 1] = t
     end
-  end
-  for _, other in pairs(bar.Tabs) do
-    if other ~= tab and type(other) == "table" and other.IsShown and other:IsShown() and other.GetTop then consider(other) end
   end
   step = (step and step > 20 and step < 90) and step or 48
   size = (size and size > 20 and size < 70) and size or 36
+  return x or 0, step, size, shown
+end
+
+-- Under the lowest tab in the column: the game's, other addons' on the strip, and
+-- anything else beside the window. The others are only looked for while the strip is
+-- beside the window (they stay there when it moves), and remembered.
+local strayLow   -- the lowest of those, from the strip's top
+local function placeTab(bar)
+  local barTop = bar:GetTop()
+  if not barTop then return end
+  local x, step, size, shown = gameTabs(bar)
+  local lowest
+  local function consider(t)
+    local tp = t:GetTop()
+    if tp then
+      tp = tp - barTop
+      if not lowest or tp < lowest then lowest = tp end
+    end
+  end
+  for _, t in ipairs(shown) do consider(t) end
+  for _, other in pairs(bar.Tabs) do
+    if other ~= tab and type(other) == "table" and other.IsShown and other:IsShown() and other.GetTop then consider(other) end
+  end
+  local _, rel = bar:GetPoint(1)
+  if rel == ProfessionsFrame then
+    strayLow = nil
+    local left = (bar:GetLeft() or 0) + x
+    for _, f in ipairs(columnFrames(left - 12, left + 12, barTop, (ProfessionsFrame:GetBottom() or 0) - 60)) do
+      local tp = f:GetTop() - barTop
+      if not strayLow or tp < strayLow then strayLow = tp end
+    end
+  end
+  if strayLow and (not lowest or strayLow < lowest) then lowest = strayLow end
   tab:SetSize(size, size)
   tab:ClearAllPoints()
-  if anchor then tab:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -step)
-  else tab:SetPoint("TOPLEFT", bar, "TOPRIGHT", 0, -52) end
+  tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, lowest and (lowest - step) or -52)
+end
+
+-- For /fl api: the frames beside the window that aren't the game's tabs or on the strip.
+local function strayNames(bar)
+  local x = gameTabs(bar)
+  local _, rel = bar:GetPoint(1)
+  if rel ~= ProfessionsFrame then return "(close the panel to look)" end
+  local left, top = (bar:GetLeft() or 0) + x, bar:GetTop() or 0
+  local mine = {}
+  for _, key in ipairs(FOREVER_TABS) do mine[ProfessionsFrame["Professions" .. key .. "Tab"] or 0] = true end
+  for _, t in pairs(bar.Tabs or {}) do mine[t] = true end
+  local names = {}
+  for _, f in ipairs(columnFrames(left - 12, left + 12, top, (ProfessionsFrame:GetBottom() or 0) - 60)) do
+    if not mine[f] and not mine[f:GetParent() or 0] then
+      local ok, name = pcall(function() return f.GetDebugName and f:GetDebugName() or f:GetName() end)
+      names[#names + 1] = (ok and name) or "?"
+    end
+  end
+  return #names > 0 and table.concat(names, ", ") or "none"
 end
 
 local function setChecked(on)
@@ -1215,6 +1284,8 @@ closePanel = function(byHand)
   end
   if panel then panel:Hide() end
   setChecked(false)
+  -- Back beside the window: look again for other tabs there.
+  if byHand and bar and tab then placeTab(bar) end
 end
 
 local function buildTab()
@@ -1291,7 +1362,9 @@ function ns:RefreshCraftPanel()
     panel:Hide(); setChecked(false)
   end
   -- Other addons may add their tab a moment later: our tab goes under theirs.
-  C_Timer.After(0.5, function() if tab and pf:IsShown() then placeTab(sideBar()) end end)
+  for _, wait in ipairs({ 0.5, 2 }) do
+    C_Timer.After(wait, function() if tab and pf:IsShown() then placeTab(sideBar()) end end)
+  end
 end
 
 local function setup()
@@ -1314,7 +1387,7 @@ function ns.CraftPanelReport()
       if t and t.GetParent and t:GetParent() == bar then moved = moved + 1 end
     end
     for i, t in pairs(bar.Tabs or {}) do if t ~= tab then others = others + 1 end end
-    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d"):format(tostring(tabSlot), tostring(bar.selTab), moved, others)
+    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; also beside the window: %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, strayNames(bar))
   end
   return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
