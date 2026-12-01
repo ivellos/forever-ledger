@@ -1202,10 +1202,10 @@ local function gameTabs(bar)
   return x or 0, step, size, shown
 end
 
--- Under the lowest tab in the column: the game's, other addons' on the strip, and
--- anything else beside the window. The others are only looked for while the strip is
--- beside the window (they stay there when it moves), and remembered.
-local strayLow   -- the lowest of those, from the strip's top
+-- Under the lowest tab in the column: the game's and other addons' on the strip, and,
+-- while the strip is beside the window, anything else there too (Frank's Forever Recipe
+-- Book and What Can I Train? tabs stay beside the window when the strip moves, so at a
+-- panel's edge ours goes straight under the strip's tabs, with no gap).
 local function placeTab(bar)
   local barTop = bar:GetTop()
   if not barTop then return end
@@ -1224,14 +1224,11 @@ local function placeTab(bar)
   end
   local _, rel = bar:GetPoint(1)
   if rel == ProfessionsFrame then
-    strayLow = nil
     local left = (bar:GetLeft() or 0) + x
     for _, f in ipairs(columnFrames(left - 12, left + 12, barTop, (ProfessionsFrame:GetBottom() or 0) - 60)) do
-      local tp = f:GetTop() - barTop
-      if not strayLow or tp < strayLow then strayLow = tp end
+      consider(f)
     end
   end
-  if strayLow and (not lowest or strayLow < lowest) then lowest = strayLow end
   tab:SetSize(size, size)
   tab:ClearAllPoints()
   tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, lowest and (lowest - step) or -52)
@@ -1272,6 +1269,7 @@ openPanel = function(byHand)
   place()
   if panel:IsShown() then showView(state.view) else panel:Show() end
   dockBar(panel)
+  placeTab(bar)   -- at the panel's edge: straight under the strip's tabs
   setChecked(true)
 end
 
@@ -1284,8 +1282,8 @@ closePanel = function(byHand)
   end
   if panel then panel:Hide() end
   setChecked(false)
-  -- Back beside the window: look again for other tabs there.
-  if byHand and bar and tab then placeTab(bar) end
+  -- Next frame, once another addon that closed ours has moved the strip to its window.
+  C_Timer.After(0, function() if bar and tab and ProfessionsFrame:IsShown() then placeTab(bar) end end)
 end
 
 local function buildTab()
