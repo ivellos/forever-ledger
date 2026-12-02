@@ -1486,6 +1486,8 @@ local function buildTab()
   end)
   tab:SetScript("OnLeave", hideTip)
   setChecked(false)
+  -- The window showing: the overview (K) opens with no TRADE_SKILL_SHOW, so the coin is set up here too.
+  pf:HookScript("OnShow", function() C_Timer.After(0, function() ns:RefreshCraftPanel() end) end)
   -- The window closing: the strip goes back beside it (All the Things does the same).
   pf:HookScript("OnHide", function()
     local b = _G.ProfessionsFrameTabSideBar
