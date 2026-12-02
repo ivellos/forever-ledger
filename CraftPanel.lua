@@ -1206,20 +1206,32 @@ end
 -- while the strip is beside the window, anything else there too (Frank's Forever Recipe
 -- Book and What Can I Train? tabs stay beside the window when the strip moves, so at a
 -- panel's edge ours goes straight under the strip's tabs, with no gap).
+local function frameName(f)
+  local ok, name = pcall(function() return f.GetDebugName and f:GetDebugName() or f:GetName() end)
+  return (ok and name) or "?"
+end
+
 local function placeTab(bar)
   local barTop = bar:GetTop()
   if not barTop then return end
   local x, step, size, shown = gameTabs(bar)
-  local lowest, highest
-  local function consider(t)
+  local game = {}
+  for _, t in ipairs(shown) do game[t] = true end
+  local lowest, first
+  local others = {}   -- tabs and frames that aren't the game's (nor parts of them)
+  local function consider(t, isGame)
     local tp = t:GetTop()
     if tp then
       tp = tp - barTop
       if not lowest or tp < lowest then lowest = tp end
-      if not highest or tp > highest then highest = tp end
+      if isGame then
+        if not first or tp > first then first = tp end
+      elseif not game[t] and not game[t:GetParent() or 0] then
+        others[#others + 1] = { f = t, top = tp, bottom = tp - (t:GetHeight() or 0) }
+      end
     end
   end
-  for _, t in ipairs(shown) do consider(t) end
+  for _, t in ipairs(shown) do consider(t, true) end
   for _, other in pairs(bar.Tabs) do
     if other ~= tab and type(other) == "table" and other.IsShown and other:IsShown() and other.GetTop then consider(other) end
   end
@@ -1232,17 +1244,25 @@ local function placeTab(bar)
   end
   tab:SetSize(size, size)
   tab:ClearAllPoints()
-  -- Above the game's first tab when there's room and nothing else is there (Frank, December 1):
-  -- then it stays put whatever the other addons put under the tabs, panel open or closed.
-  local first = shown[1] and shown[1]:GetTop()
+  -- Above the game's top tab when there's room and nothing else is in that spot (Frank,
+  -- December 1): then it stays put whatever the other addons put under the tabs.
   if first then
-    first = first - barTop
-    if first + step <= -4 and (not highest or highest <= first + 1) then
-      tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, first + step)
+    local y = first + step
+    local blocker
+    if y > -4 then
+      blocker = "no room"
+    else
+      for _, o in ipairs(others) do
+        if o.top > y - size + 1 and o.bottom < y - 1 then blocker = frameName(o.f); break end
+      end
+    end
+    if not blocker then
+      tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, y)
       tab.where = "above"
       return
     end
-    tab.where = ("under (first game tab %d below the top)"):format(math.floor(-first + 0.5))
+    tab.where = ("under (top game tab %d below the top, step %d, size %d; in the way: %s)"):format(
+      math.floor(-first + 0.5), math.floor(step + 0.5), math.floor(size + 0.5), blocker)
   else
     tab.where = "under"
   end
@@ -1261,8 +1281,7 @@ local function strayNames(bar)
   local names = {}
   for _, f in ipairs(columnFrames(left - 12, left + 12, top, (ProfessionsFrame:GetBottom() or 0) - 60)) do
     if not mine[f] and not mine[f:GetParent() or 0] then
-      local ok, name = pcall(function() return f.GetDebugName and f:GetDebugName() or f:GetName() end)
-      names[#names + 1] = (ok and name) or "?"
+      names[#names + 1] = frameName(f)
     end
   end
   return #names > 0 and table.concat(names, ", ") or "none"
