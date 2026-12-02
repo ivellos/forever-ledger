@@ -1210,12 +1210,13 @@ local function placeTab(bar)
   local barTop = bar:GetTop()
   if not barTop then return end
   local x, step, size, shown = gameTabs(bar)
-  local lowest
+  local lowest, highest
   local function consider(t)
     local tp = t:GetTop()
     if tp then
       tp = tp - barTop
       if not lowest or tp < lowest then lowest = tp end
+      if not highest or tp > highest then highest = tp end
     end
   end
   for _, t in ipairs(shown) do consider(t) end
@@ -1231,6 +1232,20 @@ local function placeTab(bar)
   end
   tab:SetSize(size, size)
   tab:ClearAllPoints()
+  -- Above the game's first tab when there's room and nothing else is there (Frank, December 1):
+  -- then it stays put whatever the other addons put under the tabs, panel open or closed.
+  local first = shown[1] and shown[1]:GetTop()
+  if first then
+    first = first - barTop
+    if first + step <= -4 and (not highest or highest <= first + 1) then
+      tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, first + step)
+      tab.where = "above"
+      return
+    end
+    tab.where = ("under (first game tab %d below the top)"):format(math.floor(-first + 0.5))
+  else
+    tab.where = "under"
+  end
   tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, lowest and (lowest - step) or -52)
 end
 
@@ -1385,7 +1400,7 @@ function ns.CraftPanelReport()
       if t and t.GetParent and t:GetParent() == bar then moved = moved + 1 end
     end
     for i, t in pairs(bar.Tabs or {}) do if t ~= tab then others = others + 1 end end
-    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; also beside the window: %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, strayNames(bar))
+    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; coin %s; also beside the window: %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, tostring(tab and tab.where), strayNames(bar))
   end
   return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
