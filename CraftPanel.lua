@@ -1249,7 +1249,7 @@ local function placeTab(bar)
   if first then
     local y = first + size + math.min(8, math.max(4, step - size))   -- just above it, a small gap
     local blocker
-    if y > -2 then
+    if y > 6 then   -- a few pixels over the window's top edge is fine: nothing is there
       blocker = "no room"
     else
       for _, o in ipairs(others) do
