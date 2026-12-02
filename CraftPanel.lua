@@ -1247,9 +1247,9 @@ local function placeTab(bar)
   -- Above the game's top tab when there's room and nothing else is in that spot (Frank,
   -- December 1): then it stays put whatever the other addons put under the tabs.
   if first then
-    local y = first + step
+    local y = first + size + math.min(8, math.max(4, step - size))   -- just above it, a small gap
     local blocker
-    if y > -4 then
+    if y > -2 then
       blocker = "no room"
     else
       for _, o in ipairs(others) do
