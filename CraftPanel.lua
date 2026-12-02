@@ -550,7 +550,7 @@ end
 local function hideTip() GameTooltip:Hide() end
 
 local refresh, refreshList, showView
-local tab, tabSlot, openPanel, closePanel, dockBar   -- the shared tab strip (further down)
+local tab, tabSlot, openPanel, closePanel, dockBar, setChecked   -- the shared tab strip (further down)
 
 local function makeTile(parent, label)
   local t = CreateFrame("Frame", nil, parent)
@@ -1206,6 +1206,126 @@ end
 -- while the strip is beside the window, anything else there too (Frank's Forever Recipe
 -- Book and What Can I Train? tabs stay beside the window when the strip moves, so at a
 -- panel's edge ours goes straight under the strip's tabs, with no gap).
+-- The coin tab dressed like the game's tabs (Frank, December 2: "the same size/border as the other
+-- icons"): their textures are read from the tabs themselves, nothing copied by hand. A texture the
+-- same on most tabs is the frame's art; the one different on every tab is the icon; the tab that
+-- differs from the rest is the open profession's, and its art is the lit look.
+local function regionInfo(r, t)
+  local kind = r.GetObjectType and r:GetObjectType()
+  if kind ~= "Texture" then return { skip = true, key = tostring(kind) } end
+  local info = { shown = r:IsShown() and true or false, alpha = r:GetAlpha() }
+  local a = r.GetAtlas and r:GetAtlas()
+  if a and a ~= "" then info.atlas = a else info.file = r:GetTexture() end
+  info.key = (info.atlas and ("a:" .. info.atlas)) or (info.file and ("t:" .. tostring(info.file))) or "none"
+  info.layer, info.sub = r:GetDrawLayer()
+  info.blend = r:GetBlendMode()
+  info.color = { r:GetVertexColor() }
+  info.coord = { r:GetTexCoord() }
+  local l, tp, rt, bt, tl, tt = r:GetLeft(), r:GetTop(), r:GetRight(), r:GetBottom(), t:GetLeft(), t:GetTop()
+  if l and tp and rt and bt and tl and tt then
+    info.x, info.y, info.w, info.h = l - tl, tp - tt, rt - l, tp - bt
+  end
+  return info
+end
+
+local function applyInfo(tex, info)
+  tex:SetDrawLayer(info.layer or "ARTWORK", info.sub or 0)
+  if info.atlas then tex:SetAtlas(info.atlas) else tex:SetTexture(info.file) end
+  if not info.atlas and info.coord and #info.coord == 8 then tex:SetTexCoord(unpack(info.coord)) end
+  if info.blend then tex:SetBlendMode(info.blend) end
+  if info.color and info.color[1] then tex:SetVertexColor(info.color[1], info.color[2], info.color[3], info.color[4] or 1) end
+  tex:SetAlpha(info.alpha or 1)
+  tex:ClearAllPoints()
+  if info.w and info.w > 0 and info.h > 0 then
+    tex:SetPoint("TOPLEFT", tab, "TOPLEFT", info.x, info.y)
+    tex:SetSize(info.w, info.h)
+  else
+    tex:SetAllPoints(tab)
+  end
+  tex:SetShown(info.shown)
+end
+
+local function dressTab(shown)
+  if tab.dressed or InCombatLockdown() then return end
+  -- Tabs of one kind: the most common number of textures.
+  local byCount, best = {}, nil
+  for _, t in ipairs(shown) do
+    local n = select("#", t:GetRegions())
+    byCount[n] = (byCount[n] or 0) + 1
+    if not best or byCount[n] > byCount[best] then best = n end
+  end
+  local tabs = {}
+  for _, t in ipairs(shown) do if select("#", t:GetRegions()) == best then tabs[#tabs + 1] = t end end
+  if #tabs < 3 or not best or best == 0 then tab.dressNote = "not copied (" .. #tabs .. " game tabs alike)"; return end
+  local infos = {}
+  for i, t in ipairs(tabs) do
+    infos[i] = {}
+    for j, r in ipairs({ t:GetRegions() }) do infos[i][j] = regionInfo(r, t) end
+  end
+  -- The icon: different on every tab; the biggest such texture.
+  local icon, iconArea
+  for j = 1, best do
+    local seen, distinct = {}, true
+    for i = 1, #tabs do
+      local k = infos[i][j].key
+      if infos[i][j].skip or seen[k] then distinct = false; break end
+      seen[k] = true
+    end
+    local inf = infos[1][j]
+    local area = (inf.w or 0) * (inf.h or 0)
+    if distinct and (not icon or area > iconArea) then icon, iconArea = j, area end
+  end
+  -- The lit tab: the one that differs most from what most tabs show.
+  local diffs = {}
+  for j = 1, best do
+    if j ~= icon and not infos[1][j].skip then
+      local count, major = {}, nil
+      for i = 1, #tabs do
+        local s = infos[i][j].key .. (infos[i][j].shown and "+" or "-")
+        count[s] = (count[s] or 0) + 1
+        if not major or count[s] > count[major] then major = s end
+      end
+      for i = 1, #tabs do
+        if infos[i][j].key .. (infos[i][j].shown and "+" or "-") ~= major then diffs[i] = (diffs[i] or 0) + 1 end
+      end
+    end
+  end
+  local lit, normal
+  for i = 1, #tabs do
+    if (diffs[i] or 0) > 0 then
+      if not lit or diffs[i] > diffs[lit] then lit = i end
+    elseif not normal then normal = i end
+  end
+  if not normal then tab.dressNote = "not copied (no tab like the others)"; return end
+  -- Our own plain look goes; the game's art comes in.
+  for _, r in ipairs(tab.plain or {}) do r:Hide() end
+  tab.art = {}
+  for j = 1, best do
+    if j ~= icon and not infos[normal][j].skip then
+      local tex = tab:CreateTexture()
+      tab.art[#tab.art + 1] = { tex = tex, normal = infos[normal][j], lit = lit and infos[lit][j] or nil }
+      applyInfo(tex, infos[normal][j])
+    end
+  end
+  if icon then
+    local inf = infos[normal][icon]
+    tab.icon:SetDrawLayer(inf.layer or "ARTWORK", inf.sub or 0)
+    tab.icon:ClearAllPoints()
+    if inf.w and inf.w > 0 then
+      tab.icon:SetPoint("TOPLEFT", tab, "TOPLEFT", inf.x, inf.y)
+      tab.icon:SetSize(inf.w, inf.h)
+    end
+  end
+  local w, h = tabs[normal]:GetSize()
+  tab.dressW, tab.dressH = w, h
+  tab.dressed, tab.litArt = true, lit ~= nil
+  tab.dressNote = ("copied %d textures, icon %s, lit look %s"):format(#tab.art, icon and "yes" or "no", lit and "yes" or "no")
+  for _, a in ipairs(tab.art) do
+    if a.normal.layer == "HIGHLIGHT" and tab.hl then tab.hl:SetTexture(nil) end   -- the game's own hover look instead
+  end
+  if tab.checked ~= nil then setChecked(tab.checked) end
+end
+
 local function frameName(f)
   local ok, name = pcall(function() return f.GetDebugName and f:GetDebugName() or f:GetName() end)
   return (ok and name) or "?"
@@ -1215,6 +1335,7 @@ local function placeTab(bar)
   local barTop = bar:GetTop()
   if not barTop then return end
   local x, step, size, shown = gameTabs(bar)
+  if #shown > 0 then dressTab(shown) end
   local game = {}
   for _, t in ipairs(shown) do game[t] = true end
   local lowest, first
@@ -1242,7 +1363,7 @@ local function placeTab(bar)
       consider(f)
     end
   end
-  tab:SetSize(size, size)
+  tab:SetSize(tab.dressW or size, tab.dressH or size)
   tab:ClearAllPoints()
   -- Above the game's top tab when there's room and nothing else is in that spot (Frank,
   -- December 1): then it stays put whatever the other addons put under the tabs.
@@ -1287,8 +1408,16 @@ local function strayNames(bar)
   return #names > 0 and table.concat(names, ", ") or "none"
 end
 
-local function setChecked(on)
-  if tab then tab.glow:SetShown(on); tab.icon:SetDesaturated(not on) end
+setChecked = function(on)
+  if not tab then return end
+  tab.checked = on
+  if tab.dressed then
+    for _, a in ipairs(tab.art) do applyInfo(a.tex, (on and a.lit) or a.normal) end
+    tab.glow:SetShown(on and not tab.litArt)
+    tab.icon:SetDesaturated(false)
+  else
+    tab.glow:SetShown(on); tab.icon:SetDesaturated(not on)
+  end
 end
 
 openPanel = function(byHand)
@@ -1329,8 +1458,9 @@ local function buildTab()
   tab:EnableMouse(true)
   tab:SetSize(36, 36)
   tab:SetFrameLevel(pf:GetFrameLevel() + 10)
-  T:Fill(tab, T.bg)
+  tab.plain = { T:Fill(tab, T.bg) }
   T:Border(tab)
+  for _, b in ipairs(tab.borders or {}) do tab.plain[#tab.plain + 1] = b end
   tab.icon = tab:CreateTexture(nil, "ARTWORK")
   tab.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
   tab.icon:SetPoint("TOPLEFT", 3, -3)
@@ -1345,6 +1475,7 @@ local function buildTab()
   hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
   hl:SetBlendMode("ADD")
   hl:SetAllPoints(tab.icon)
+  tab.hl = hl
   tab:SetScript("OnMouseUp", function(self, mouse)
     if mouse and not self:IsMouseOver() then return end   -- pressed here, let go elsewhere
     local byHand = mouse ~= nil
@@ -1419,7 +1550,7 @@ function ns.CraftPanelReport()
       if t and t.GetParent and t:GetParent() == bar then moved = moved + 1 end
     end
     for i, t in pairs(bar.Tabs or {}) do if t ~= tab then others = others + 1 end end
-    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; coin %s; also beside the window: %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, tostring(tab and tab.where), strayNames(bar))
+    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; coin %s, look %s; also beside the window: %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, tostring(tab and tab.where), tostring(tab and tab.dressNote), strayNames(bar))
   end
   return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
