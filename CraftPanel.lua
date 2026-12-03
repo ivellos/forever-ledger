@@ -511,20 +511,6 @@ local function hookReagents()
   form:HookScript("OnShow", later)
 end
 
--- How far the window's own parts reach past its right edge (Forever's profession tabs).
-local function rightEdge(pf)
-  local right = pf:GetRight()
-  if not right then return 0 end
-  local far = right
-  for _, child in ipairs({ pf:GetChildren() }) do
-    if child ~= panel and child.IsShown and child:IsShown() then
-      local r = child:GetRight()
-      if r and r > far and r - right < 120 then far = r end
-    end
-  end
-  return far - right
-end
-
 local function text(parent, size, color, justify)
   local fs = T:Text(parent, size, color)
   fs:SetJustifyH(justify or "LEFT")
@@ -725,6 +711,16 @@ local function buildRecipeView(f)
     tip(self, "Add materials to a shopping list", "Everything this many crafts need, added to what the list already wants. With Make the materials on, the ones worth making are set to Craft on the list, so it lists their own materials. Up to starts at your usual price plus the list's allowance; prices you typed stay.", "ANCHOR_TOP")
   end)
   v.addMats:HookScript("OnLeave", hideTip)
+  -- Pinned to the bottom (Frank, December 2): the list, Crafts, then the two options above them.
+  v.addMats:SetPoint("BOTTOMLEFT", 12, 12)
+  v.listPick:SetPoint("BOTTOMRIGHT", -12, 42)
+  v.craftsLabel:SetPoint("LEFT", v, "LEFT", 12, 0)
+  v.craftsLabel:SetPoint("TOP", v.listPick, "TOP", 0, -5)
+  v.crafts:SetPoint("LEFT", v.craftsLabel, "RIGHT", 8, 0)
+  v.vendor:SetPoint("LEFT", v, "LEFT", 12, 0)
+  v.vendor:SetPoint("TOP", v.listPick, "TOP", 0, 26)
+  v.make:SetPoint("LEFT", v, "LEFT", 12, 0)
+  v.make:SetPoint("TOP", v.vendor, "TOP", 0, 20)
 
   -- No recipe picked: a cover that says what to do.
   local cover = CreateFrame("Frame", nil, v)
@@ -803,8 +799,7 @@ local function fillRecipe(v, recipeID)
   if q.profit then
     v.profitLabel:SetText(ns.LocalizeText("Profit per craft"))
     v.profit:SetText(signed(q.profit))
-    local how = { ah = "Best: the auction house", vendor = "Best: a vendor", disenchant = "Best: disenchanting it" }
-    v.profitWhy:SetText(ns.LocalizeText(how[q.best] or ""))
+    v.profitWhy:SetText("")   -- the best way is the lit tile below
   elseif q.cost and not rec.out then
     v.profitLabel:SetText(ns.LocalizeText("Cost per craft"))
     v.profit:SetText(ns.Money(q.cost))
@@ -816,6 +811,7 @@ local function fillRecipe(v, recipeID)
   end
 
   -- Tiles: what one craft brings each way
+  local tileY = (v.profitWhy:GetText() or "") ~= "" and 88 or 76
   local values = { q.ah, q.vendor, q.de }
   local kinds = { "ah", "vendor", "disenchant" }
   for i, t in ipairs(v.tiles) do
@@ -825,10 +821,11 @@ local function fillRecipe(v, recipeID)
     t.value:SetText(val and ns.MoneyShort(val * q.oq) or "|cff8c8c8c-|r")
     t.value:SetAlpha(counted and 1 or 0.45)
     t:SetBest(q.best == kinds[i])
+    t:ClearAllPoints(); t:SetPoint("TOPLEFT", 12 + (i - 1) * 94, -tileY)
   end
 
   -- Materials
-  local y = rec.out and 140 or 88
+  local y = rec.out and (tileY + 52) or 88
   v.matHead:ClearAllPoints(); v.matHead:SetPoint("TOPLEFT", 12, -y)
   v.matTotal:ClearAllPoints(); v.matTotal:SetPoint("TOPRIGHT", -12, -y)
   local n = q.crafts
@@ -890,23 +887,13 @@ local function fillRecipe(v, recipeID)
       "Master Chef", "The Legacy perk's extra Cooking results: set your bonus in Settings, Profession window, and each craft counts that much more food.")
   end
   for i = used + 1, #v.lines do v.lines[i]:Hide() end
-  y = y + 6
 
-  -- Options
-  v.make:ClearAllPoints(); v.make:SetPoint("TOPLEFT", 12, -y)
+  -- Options (pinned to the bottom in buildRecipeView)
   v.make:SetChecked(setting("craftMakeMats", false))
-  y = y + 20
-  v.vendor:ClearAllPoints(); v.vendor:SetPoint("TOPLEFT", 12, -y)
   v.vendor:SetChecked(setting("craftVendor", true))
-  y = y + 26
-  v.craftsLabel:ClearAllPoints(); v.craftsLabel:SetPoint("TOPLEFT", 12, -(y + 5))
-  v.crafts:ClearAllPoints(); v.crafts:SetPoint("LEFT", v.craftsLabel, "RIGHT", 8, 0)
   v.crafts:SetValue(state.crafts or 1)
   v.listPick:SetOptions(listOptions(rec.out))
   v.listPick:SetValue(state.target)
-  v.listPick:ClearAllPoints(); v.listPick:SetPoint("TOPRIGHT", -12, -y)
-  y = y + 28
-  v.addMats:ClearAllPoints(); v.addMats:SetPoint("TOPLEFT", 12, -y)
   v.addMats:SetEnabled(#q.mats > 0)
 end
 
@@ -1087,12 +1074,13 @@ local function buildPanel()
   return f
 end
 
--- Places the panel beside the window (past Forever's profession tabs if they're still
--- there), as tall as it.
+-- Places the panel right beside the window, as tall as it: the tab strip moves to its edge,
+-- and other addons' tabs left beside the window (a recipe book, a trainer tab) are covered while it shows.
 local function place()
   local pf = ProfessionsFrame
   panel:ClearAllPoints()
-  panel:SetPoint("TOPLEFT", pf, "TOPRIGHT", rightEdge(pf) + 2, 0)
+  panel:SetPoint("TOPLEFT", pf, "TOPRIGHT", 1, 0)   -- right at the edge, over other addons' tabs there (Frank, December 2)
+  panel:SetFrameLevel(pf:GetFrameLevel() + 20)
   panel:SetHeight(math.max(420, pf:GetHeight() or 500))
 end
 
