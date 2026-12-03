@@ -141,6 +141,8 @@ function ns:RecipeQuote(recipe, opts)
   -- of a point. Orange recipes that give more than one point count them.
   local chance = SKILL_CHANCE[recipe.d]
   if recipe.d == 0 and (recipe.skillUps or 0) > 1 then chance = recipe.skillUps end
+  -- skillBonus: Working Overtime, a share more likely (0.1 = 10% more); orange is sure already.
+  if chance and chance > 0 and chance < 1 and (opts.skillBonus or 0) > 0 then chance = math.min(1, chance * (1 + opts.skillBonus)) end
   q.chance = chance
   if chance and chance > 0 and q.cost then
     q.perPoint = math.max(0, -(q.profit or -q.cost)) / chance
@@ -243,22 +245,47 @@ local function openProfession()
   return tostring(base.professionID or base.professionName or "?")
 end
 
-local function bonusNow()
-  local pct = tonumber(setting("craftCookBonus", 0)) or 0
-  if pct <= 0 or not cookingOpen() then return 0 end
-  return pct / 100
+-- Legacy perks are spells on the character, and each one's text gives that character's
+-- current percentage (Frank, December 3: Master Chef rank 4 reads "a 30% chance", Working
+-- Overtime rank 5 "by 10%"). Read from the game, so nothing is typed in: 0 without the perk,
+-- nil when the game can't say (then Settings' Master Chef number counts).
+local LEGACY = { chef = 1225457, overtime = 1225451 }
+local legacyCache = {}
+local function legacyPct(key)
+  local v = legacyCache[key]
+  if v ~= nil then return v end
+  local id = LEGACY[key]
+  if not (id and IsPlayerSpell) then return nil end
+  if not IsPlayerSpell(id) then legacyCache[key] = 0; return 0 end
+  local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)
+  local pct = type(desc) == "string" and tonumber(desc:match("(%d+)%%")) or nil
+  legacyCache[key] = pct   -- (not kept while the text isn't loaded yet: asked again next time)
+  return pct
 end
+ns.CraftLegacyPct = legacyPct
+-- Points spent or reset: read again.
+ns:On("SPELLS_CHANGED", function() legacyCache = {} end)
+
+local function bonusNow()
+  if not cookingOpen() then return 0 end
+  local pct = legacyPct("chef")
+  if pct == nil then pct = tonumber(setting("craftCookBonus", 0)) or 0 end
+  return pct > 0 and pct / 100 or 0
+end
+
+-- Working Overtime: a skill point that much more likely (counted as a share of the chance).
+local function skillBonusNow() return (legacyPct("overtime") or 0) / 100 end
 
 local function quoteOpts(extra)
   -- A material counts at the cheaper of buying and making it, and a vendor counts when it pays
   -- more (Frank, December 2: the panel shows each way, so no boxes for them).
-  local o = { makeMats = true, vendor = true, bonus = bonusNow() }
+  local o = { makeMats = true, vendor = true, bonus = bonusNow(), skillBonus = skillBonusNow() }
   for k, v in pairs(extra or {}) do o[k] = v end
   return o
 end
 
 local function flagsNow()
-  return tostring(bonusNow())
+  return tostring(bonusNow()) .. tostring(skillBonusNow())
 end
 
 -- Quotes for the rows, kept until a price or a setting changes.
@@ -972,11 +999,22 @@ local function fillRecipe(v, recipeID)
   end
   local rec2 = rec.out and (ns.db.prices[ns.MarketKey()] or {})[rec.out]
   if rec2 and rec2.t then line("Prices from", ns.Age(rec2.t), "Prices from", "When the auction house last priced what this recipe makes. A full scan updates every price.") end
-  local cooking = cookingOpen()
-  if cooking then
-    line("Master Chef: extra food", "", "Master Chef",
-      "The Legacy perk's chance of an extra Cooking result: 10% a rank. Set it here (or in Settings, Profession window) and each craft counts that much more food.", "chef")
+  -- Legacy perks, read from the game for this character (typed in only when it can't say).
+  local overtime = legacyPct("overtime") or 0
+  if overtime > 0 and q.chance and q.chance > 0 and q.chance < 1 then
+    line("Working Overtime", ns.LocalizeText("skill points %d%% more likely"):format(overtime),
+      "Working Overtime", "Your Legacy perk, read from the game for this character: a skill point from this recipe counted as that much more likely (a share of its chance), so each point costs less.")
   end
+  local chefPct = legacyPct("chef")
+  local cooking = cookingOpen()
+  if cooking and chefPct ~= nil then
+    line("Master Chef", chefPct > 0 and ns.LocalizeText("%d%% extra food counted"):format(chefPct) or (GRAY .. ns.LocalizeText("not taken") .. "|r"),
+      "Master Chef", "Your Legacy perk's chance of an extra Cooking result, read from the game for this character. Each craft counts that much more food.")
+  elseif cooking then
+    line("Master Chef: extra food", "", "Master Chef",
+      "The Legacy perk's chance of an extra Cooking result. The game didn't say what yours is: set it here (or in Settings, Profession window) and each craft counts that much more food.", "chef")
+  end
+  cooking = cooking and chefPct == nil   -- (the box below shows only when it's typed in)
   v.chef:SetShown(cooking)
   for i, l in ipairs(v.lines) do
     local d = lines[i]
@@ -1460,6 +1498,9 @@ local function placeTab(bar)
   local barTop = bar:GetTop()
   if not barTop then return end
   local x, step, size, shown = gameTabs(bar)
+  -- The game hides its tabs for a moment while it switches professions: the coin stays put
+  -- (Frank, December 3: it flashed below the window, under the other tabs, then came back).
+  if #shown == 0 and tab.where then return end
   if #shown > 0 then dressTab(shown) end
   local game = {}
   for _, t in ipairs(shown) do game[t] = true end

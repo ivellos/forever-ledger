@@ -265,7 +265,7 @@ local PAGES = {
       { key = "craftReagents", label = "Prices beside the recipe's materials", kind = "check", after = function() if ns.RedrawCraftRows then ns.RedrawCraftRows(); ns:RefreshCraftPanel() end end,
         help = "Under each material in the game's recipe details: what the amount one craft needs costs, and vendor or make when it doesn't come from the auction house." },
       { key = "craftCookBonus", label = "Master Chef: extra cooking results", kind = "number", suffix = "%", min = 0, max = 100, after = function() if ns.RedrawCraftRows then ns.RedrawCraftRows(); ns:RefreshCraftPanel() end end,
-        help = "The Legacy perk Master Chef gives extra Cooking results. Type the bonus its tooltip shows for your rank (0 if you have no points in it), and Cooking profits count that much more food each craft." },
+        help = "Only used when the game doesn't say: your Master Chef bonus is read from your Legacy perks. Type the bonus its tooltip shows for your rank (0 if you have no points in it), and Cooking profits count that much more food each craft." },
     } },
   { key = "crates", title = "Crates and writs", icon = "Interface\\Icons\\INV_Crate_01",
     desc = "Crates and Writs under Professions: the cheapest way to fill each crate, and what each writ costs per reputation.",
