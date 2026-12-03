@@ -161,3 +161,19 @@ T.test("Profession window: a result with no price yet shows ? on its row", funct
   T.eq(q.profit, nil, "nothing to sell it for")
   T.ok(ns.CraftRowText(q, true):find("?", 1, true), "the row says ?, not nothing")
 end)
+
+T.test("Profession window: each material's buy and make prices side by side", function()
+  fresh()
+  ns.db.chars.x = { name = "Crafter Person", profs = { Tailoring = { recipes = {
+    [9] = { n = "Test Thread", out = THREAD, oq = 1, r = { { FIBER, 2 } } } } } } }
+  ns:ForgetRecipeIndex()
+  local q = ns:RecipeQuote(SATCHEL, { makeMats = true, compare = true, crafts = 2 })
+  T.eq(q.mats[1].buyCost, 80, "8 cloth bought")
+  T.eq(q.mats[1].makeCost, nil, "cloth has no recipe")
+  T.eq(q.mats[2].buyCost, 100, "2 thread bought at 50c")
+  T.eq(q.mats[2].makeCost, 20, "2 thread made from 4 fibers at 5c")
+  T.eq(q.mats[2].batches, 2)
+  T.eq(q.mats[2].parts[1].id, FIBER)
+  T.eq(q.mats[2].parts[1].qty, 4)
+  T.eq(q.mats[2].parts[1].cost, 20)
+end)
