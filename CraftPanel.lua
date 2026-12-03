@@ -1307,6 +1307,7 @@ coverOthers = function()
   local right, top, bottom = pf:GetRight(), pf:GetTop(), pf:GetBottom()
   if not (right and top and bottom and panel) then return end
   local strata, level = panel:GetFrameStrata(), pf:GetFrameLevel() + 20
+  local seen = 0
   for _, f in ipairs(columnFrames(right - 4, right + 90, top + 4, bottom - 60)) do
     local p, ours = f, false
     for _ = 1, 12 do
@@ -1315,6 +1316,7 @@ coverOthers = function()
       p = p.GetParent and p:GetParent()
     end
     if not ours then
+      seen = seen + 1
       local s = f:GetFrameStrata()
       if (STRATA[s] or 0) > (STRATA[strata] or 0) then strata, level = s, f:GetFrameLevel() + 5
       elseif s == strata then level = math.max(level, f:GetFrameLevel() + 5) end
@@ -1322,7 +1324,7 @@ coverOthers = function()
   end
   if strata ~= panel:GetFrameStrata() then panel:SetFrameStrata(strata) end
   panel:SetFrameLevel(math.min(level, 9000))
-  panel.covered = ("%s %d"):format(strata, panel:GetFrameLevel())
+  panel.covered = ("%s %d, over %d"):format(strata, panel:GetFrameLevel(), seen)
 end
 
 -- Under the lowest tab in the column: the game's and other addons' on the strip, and,
@@ -1556,6 +1558,7 @@ openPanel = function(byHand)
   if panel:IsShown() then showView(state.view) else panel:Show() end
   dockBar(panel)
   placeTab(bar)   -- at the panel's edge: straight under the strip's tabs
+  C_Timer.After(0.5, function() if panel and panel:IsShown() then coverOthers() end end)
   setChecked(true)
 end
 
@@ -1651,7 +1654,10 @@ function ns:RefreshCraftPanel()
   end
   -- Other addons may add their tab a moment later: our tab goes under theirs.
   for _, wait in ipairs({ 0.5, 2 }) do
-    C_Timer.After(wait, function() if tab and pf:IsShown() then placeTab(sideBar()) end end)
+    C_Timer.After(wait, function()
+      if tab and pf:IsShown() then placeTab(sideBar()) end
+      if panel and panel:IsShown() then coverOthers() end   -- their tabs may show after ours
+    end)
   end
 end
 

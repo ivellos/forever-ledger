@@ -1864,7 +1864,8 @@ function ns:ApiReport()
       local name = getName and getName(id)
       if name then
         local known = (IsPlayerSpell and IsPlayerSpell(id)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(id))
-        out[#out + 1] = ("%d %s%s"):format(id, name, known and " (known)" or "")
+        local desc = known and C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)
+        out[#out + 1] = ("%d %s%s"):format(id, name, known and (" (known" .. (desc and desc ~= "" and (": " .. desc) or "") .. ")") or "")
       end
     end
     return #out > 0 and table.concat(out, ", ") or "none in 1225440-1225480"
