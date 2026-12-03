@@ -1838,6 +1838,37 @@ function ns:ApiReport()
   try("Server type", function() return GetCVar and GetCVar("realmName"), GetCVar and GetCVar("portal") end)
   try("Riding", function() return ns.RidingReport and ns:RidingReport() end)
   try("Profession window", function() return ns.CraftPanelReport and ns.CraftPanelReport() or "not loaded" end)
+  -- Legacy perks (Master Chef, Bartering, Working Overtime; Frank, December 2): how the game
+  -- shows them to addons, to read each character's ranks instead of typing them in.
+  try("Legacy names", function()
+    local found = {}
+    for k, v in pairs(_G) do
+      if type(k) == "string" and (k:find("Legacy") or k:find("LEGACY")) and #found < 25 then
+        if type(v) == "table" and k:find("^C_") then
+          local fns = {}
+          for fk, fv in pairs(v) do if type(fv) == "function" then fns[#fns + 1] = fk end end
+          table.sort(fns)
+          found[#found + 1] = k .. "{" .. table.concat(fns, " ") .. "}"
+        else
+          found[#found + 1] = k .. ":" .. type(v)
+        end
+      end
+    end
+    table.sort(found)
+    return #found > 0 and table.concat(found, ", ") or "none"
+  end)
+  try("Legacy spells", function()
+    local out = {}
+    local getName = C_Spell and C_Spell.GetSpellName or GetSpellInfo
+    for id = 1225440, 1225480 do
+      local name = getName and getName(id)
+      if name then
+        local known = (IsPlayerSpell and IsPlayerSpell(id)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(id))
+        out[#out + 1] = ("%d %s%s"):format(id, name, known and " (known)" or "")
+      end
+    end
+    return #out > 0 and table.concat(out, ", ") or "none in 1225440-1225480"
+  end)
   -- Blizzard's tab art, for icon tabs on the window's right edge like the spellbook's
   -- (owner, October 7): which templates, files and atlases this client has.
   try("Tab art", function()

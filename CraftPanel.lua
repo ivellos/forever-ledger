@@ -564,18 +564,21 @@ local tab, tabSlot, openPanel, closePanel, dockBar, setChecked, coverOthers   --
 local COL = 70      -- a price column
 local HAVE = 34     -- the Have column
 local GRAY = "|cff8c8c8c"
+local HEADER = { 1, 0.82, 0 }   -- the game's own heading gold ("Reagents:")
+local TILE_H = 24
 
+-- One way to sell: a full-width bar, the way on the left and what it brings on the right
+-- (Frank, December 2: a line each rather than three boxes side by side).
 local function makeTile(parent, label)
   local t = CreateFrame("Frame", nil, parent)
-  t:SetSize(100, 40)
+  t:SetSize(W - 24, TILE_H)
   T:Fill(t, { 1, 1, 1, 0.03 })
   T:Border(t, { 1, 1, 1, 0.12 })
-  t.label = text(t, 10, T.dim)
-  t.label:SetPoint("TOPLEFT", 6, -5)
+  t.label = text(t, 11, T.dim)
+  t.label:SetPoint("LEFT", 8, 0)
   t.label:SetText(label)
-  t.value = text(t, 12)
-  t.value:SetPoint("BOTTOMLEFT", 6, 6)
-  t.value:SetPoint("RIGHT", -4, 0)
+  t.value = text(t, 12, nil, "RIGHT")
+  t.value:SetPoint("RIGHT", -8, 0)
   function t:SetBest(on)
     local c = on and { T.accent[1], T.accent[2], T.accent[3], 1 } or { 1, 1, 1, 0.12 }
     for _, e in ipairs(self.borders) do e:SetColorTexture(c[1], c[2], c[3], c[4]) end
@@ -666,7 +669,7 @@ local function buildRecipeView(f)
   -- Materials: a heading row with the column names, then a row each (and what making takes).
   v.head = matRow(v)
   v.head:EnableMouse(false)
-  T:Font(v.head.name, 11)
+  T:Font(v.head.name, 12, HEADER)
   v.head.have:SetText(ns.LocalizeText("Have"))
   v.head.buy:SetText(GRAY .. ns.LocalizeText("Buy") .. "|r")
   v.head.make:SetText(GRAY .. ns.LocalizeText("Make") .. "|r")
@@ -680,7 +683,7 @@ local function buildRecipeView(f)
   v.total:SetScript("OnEnter", nil)
 
   -- Selling: the ways open to what it makes, the best lit, the others grayed.
-  v.sellHead = text(v, 11)
+  v.sellHead = text(v, 12, HEADER)
   v.sellHead:SetText(ns.LocalizeText("Sell what it makes"))
   v.tiles = {
     ah = makeTile(v, ns.LocalizeText("Auction house")),
@@ -695,11 +698,24 @@ local function buildRecipeView(f)
     tip(self, "Disenchant", "What disenchanting it brings on average (each disenchant gives one result). Shown when one of your characters has Enchanting.")
   end)
 
-  -- The answer
-  v.profitLabel = text(v, 12)
-  v.profit = text(v, 16, nil, "RIGHT")
+  -- The answer, in a box of its own so it stands out (Frank, December 2).
+  v.profitBox = CreateFrame("Frame", nil, v)
+  v.profitBox:SetHeight(34)
+  T:Fill(v.profitBox, { T.accent[1], T.accent[2], T.accent[3], 0.12 })
+  T:Border(v.profitBox, { T.accent[1], T.accent[2], T.accent[3], 0.9 })
+  v.profitLabel = text(v.profitBox, 13, HEADER)
+  v.profitLabel:SetPoint("LEFT", 10, 0)
+  v.profit = text(v.profitBox, 18, nil, "RIGHT")
+  v.profit:SetPoint("RIGHT", -10, 0)
   v.profitWhy = text(v, 10, T.dim)
   v.profitWhy:SetWidth(W - 24)
+
+  -- Cooking: the Master Chef bonus set right here (Settings, Profession window has it too).
+  v.chef = T:Number(v, { min = 0, max = 100, step = 10, suffix = "%" }, function(n)
+    ns.db.settings.craftCookBonus = math.max(0, math.floor(n))
+    forgetQuotes(); redrawRows(); refresh(true)
+  end)
+  v.chef:Hide()
 
   -- Details (bottom up, above the shopping list)
   v.lines = {}
@@ -853,7 +869,8 @@ local function fillRecipe(v, recipeID)
       T:Font(pr.name, 10)
       pr.name:SetText(GRAY .. ("   %d x %s"):format(p.qty, ns.ItemName(p.id) or ("item " .. p.id)) .. "|r")
       pr.have:SetText(""); pr.buy:SetText("")
-      pr.make:SetText(GRAY .. (p.cost and ns.MoneyShort(p.cost) or "?") .. "|r")
+      -- One part costs what making costs, shown just above: its price only when there are several.
+      pr.make:SetText(#m.parts > 1 and (GRAY .. (p.cost and ns.MoneyShort(p.cost) or "?") .. "|r") or "")
       put(pr, 15)
     end
   end
@@ -888,27 +905,27 @@ local function fillRecipe(v, recipeID)
     v.sellHead:ClearAllPoints(); v.sellHead:SetPoint("TOPLEFT", v, "TOPLEFT", 12, -y)
     v.sellHead:SetText(n == 1 and ns.LocalizeText("Sell what it makes") or ns.LocalizeText("Sell what %d crafts make"):format(n))
     v.sellHead:Show()
-    y = y + 18
+    y = y + 19
     local values = { ah = q.ah, vendor = q.vendor, disenchant = q.de }
-    local w = math.floor((W - 24 - 12) / 3)
-    for i, kind in ipairs(shownTiles) do
+    for _, kind in ipairs(shownTiles) do
       local t = v.tiles[kind]
-      t:SetWidth(w)
       t:ClearAllPoints()
-      t:SetPoint("TOPRIGHT", v, "TOPRIGHT", -12 - (#shownTiles - i) * (w + 6), -y)
+      t:SetPoint("TOPLEFT", v, "TOPLEFT", 12, -y)
       local val = values[kind]
       t.value:SetText(val and ns.MoneyShort(val * q.oq * n) or (GRAY .. "-|r"))
       t:SetBest(q.best == kind)
       t:Show()
+      y = y + TILE_H + 4
     end
-    y = y + 50
+    y = y + 8
   else
     v.sellHead:Hide()
   end
 
   -- The answer
-  v.profitLabel:ClearAllPoints(); v.profitLabel:SetPoint("TOPLEFT", v, "TOPLEFT", 12, -(y + 3))
-  v.profit:ClearAllPoints(); v.profit:SetPoint("TOPRIGHT", v, "TOPRIGHT", -12, -y)
+  v.profitBox:ClearAllPoints()
+  v.profitBox:SetPoint("TOPLEFT", v, "TOPLEFT", 12, -y)
+  v.profitBox:SetPoint("TOPRIGHT", v, "TOPRIGHT", -12, -y)
   local why = ""
   if q.profit then
     v.profitLabel:SetText(n == 1 and ns.LocalizeText("Profit per craft") or ns.LocalizeText("Profit for %d crafts"):format(n))
@@ -922,7 +939,7 @@ local function fillRecipe(v, recipeID)
     why = q.missing and "A material has no price yet: a full scan prices it" or "No price for what it makes yet"
   end
   v.profitWhy:SetText(ns.LocalizeText(why))
-  v.profitWhy:ClearAllPoints(); v.profitWhy:SetPoint("TOPLEFT", v.profitLabel, "BOTTOMLEFT", 0, -6)
+  v.profitWhy:ClearAllPoints(); v.profitWhy:SetPoint("TOPLEFT", v.profitBox, "BOTTOMLEFT", 2, -5)
 
   -- Details, at the bottom above the shopping list
   local lines = {}
@@ -955,21 +972,28 @@ local function fillRecipe(v, recipeID)
   end
   local rec2 = rec.out and (ns.db.prices[ns.MarketKey()] or {})[rec.out]
   if rec2 and rec2.t then line("Prices from", ns.Age(rec2.t), "Prices from", "When the auction house last priced what this recipe makes. A full scan updates every price.") end
-  if cookingOpen() then
-    local pct = tonumber(setting("craftCookBonus", 0)) or 0
-    line("Master Chef", pct > 0 and ns.LocalizeText("+%d%% results counted"):format(pct) or (GRAY .. ns.LocalizeText("not counted") .. "|r"),
-      "Master Chef", "The Legacy perk's extra Cooking results: set your bonus in Settings, Profession window, and each craft counts that much more food.")
+  local cooking = cookingOpen()
+  if cooking then
+    line("Master Chef: extra food", "", "Master Chef",
+      "The Legacy perk's chance of an extra Cooking result: 10% a rank. Set it here (or in Settings, Profession window) and each craft counts that much more food.", "chef")
   end
+  v.chef:SetShown(cooking)
   for i, l in ipairs(v.lines) do
     local d = lines[i]
     if d then
       l:ClearAllPoints()
       l:SetPoint("LEFT", v, "LEFT", 12, 0)
-      l:SetPoint("BOTTOM", v.listPick, "TOP", 0, 12 + (#lines - i) * 17)
+      -- (the Master Chef box, last, is taller than a line: the lines above it make room)
+      l:SetPoint("BOTTOM", v.listPick, "TOP", 0, 12 + (#lines - i) * 17 + ((cooking and i < #lines) and 6 or 0))
       l.label:SetText(ns.LocalizeText(d[1]))
       l.value:SetText(d[2] or "")
       l.tipTitle, l.tipBody = d[3], d[4]
       l:Show()
+      if d[5] == "chef" then
+        v.chef:ClearAllPoints()
+        v.chef:SetPoint("RIGHT", l, "RIGHT", 0, 0)
+        v.chef:SetValue(tonumber(setting("craftCookBonus", 0)) or 0)
+      end
     else
       l:Hide()
     end
