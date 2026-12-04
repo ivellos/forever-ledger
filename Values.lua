@@ -81,7 +81,9 @@ local function ahSale(id, needListings)
   -- chose the lower of the two). A real rise counts once the week's median has caught up,
   -- after about 4 days (the week, not Deals' window: all of history would take weeks).
   -- With fewer days the median still caps a price more than three times above it.
-  if needListings and ns.UsualPrice then
+  -- Settings, Prices: Disenchant and craft results at their usual price (on by default; a
+  -- Discord player, December 3, wanted rises to count sooner).
+  if needListings and ns.UsualPrice and ns.db.settings.chainUsualCap ~= false then
     local ok, usual, points = pcall(ns.UsualPrice, ns, id, "week")
     if ok and usual and usual < p and ((points or 0) >= 3 or p > usual * YOUNG_SPIKE) then p = usual end
   end

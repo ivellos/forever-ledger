@@ -3117,7 +3117,7 @@ end
 -- that's Blizzard's and can't be stopped (owner, October 2).
 local function onModifiedClick(link)
   local v = listsView
-  if not (v and v:IsVisible() and ns.Readable(link)) then return end
+  if not (v and v:IsVisible() and ns.Readable(link)) or Q.fromListRow then return end
   if IsModifiedClick and not IsModifiedClick("CHATLINK") then return end
   local id = ns.ItemIDFromLink(link)
   if not id then return end
@@ -3216,6 +3216,7 @@ local function listRow(i)
       end
     end
     ns:TooltipAddLine("Click to search for it on the auction house.", 0.6, 0.6, 0.6)
+    ns:TooltipAddLine("Shift-click to link it in chat, Ctrl-click to try it on.", 0.6, 0.6, 0.6)
     if r.kind == "item" and r.entry.mode == "craft" then
       local recipe = ns:RecipeFor(id)
       ns:TooltipAddLine(" ")
@@ -3232,6 +3233,18 @@ local function listRow(i)
   -- Click an item: search for it on the auction house (to look and buy by hand).
   r.hit:SetScript("OnClick", function()
     local id = (r.kind == "item" and r.entry.id) or (r.kind == "mat" and r.mat.id)
+    -- Shift-click links it in chat, Ctrl-click tries it on, as on any item (a Discord
+    -- player, December 2); the list's own Shift-click to add is skipped for it.
+    if id and IsModifiedClick and HandleModifiedItemClick and (IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()) then
+      local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+      local link = getInfo and select(2, getInfo(id))
+      if link then
+        Q.fromListRow = true
+        pcall(HandleModifiedItemClick, link)
+        Q.fromListRow = nil
+      end
+      return
+    end
     if id and not ns:SearchAuctionHouse(id) then
       ns:Print("Open the auction house, then click an item to search for it.")
     end

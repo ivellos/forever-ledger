@@ -8,7 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - Profession window: each recipe in the game's list shows its profit per craft, and a panel beside the window shows the picked recipe's result on the auction house, from a vendor and by disenchanting, its materials (bought, from a vendor or made), what a skill point costs, how fast it sells, what learning it takes, and Add materials to a shopping list. Each material shows buying and making it side by side (the cheaper counts), and what it sells for only the ways open to it, the best lit; a Most profit list of the profession's recipes, including the ones not learned yet; prices under the materials in the game's recipe details; Master Chef (Cooking) and Working Overtime (skill points) read from your Legacy perks for each character. A coin tab beside the window shows or hides the panel, on the tab strip All the Things and Profession Shopping List share: one panel at a time, with the tabs at its edge. Settings, Profession window.
-
+- Settings, Selling: **Auction length** for the Post tab (2, 8 or 24 hours; a group with its own post rule keeps its own).
+- Settings, Customers: **Post ads in** Trade, General, Say or Yell (the Customers window's ad buttons).
+- Settings, Prices: **Disenchant and craft results at their usual price** can be turned off, so a rise in a material's price counts straight away.
+- Shopping lists: shift-click an item to link it in chat, ctrl-click to try it on.
 ### Changed
 
 - Help: the longer entries are split into short paragraphs, so they are easier to read.

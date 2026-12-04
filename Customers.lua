@@ -365,26 +365,56 @@ function ns.PickAdChannel(channels, zoneFor)
   end
   if services then return services.number, services.name end
 end
-local function adChannel()
+-- General (zone channel 1): the city or zone's own chat (a Discord player, December 2:
+-- a Mage selling portals would rather post in the city than in Trade).
+local GENERAL_ZONE_CHANNEL = 1
+function ns.PickGeneralChannel(channels, zoneFor)
+  local named
+  for _, c in ipairs(channels) do
+    local zone = zoneFor(c.number, c.name)
+    if zone == GENERAL_ZONE_CHANNEL then return c.number, c.name end
+    if not zone and not named and c.name:find("^General") then named = c end
+  end
+  if named then return named.number, named.name end
+end
+local function adChannel(where)
   local channels = {}
   for i = 1, (GetNumDisplayChannels and GetNumDisplayChannels() or 0) do
     local name, header, _, number = GetChannelDisplayInfo(i)
     if not header and name and number then channels[#channels + 1] = { number = number, name = name } end
   end
+  if where == "general" then return ns.PickGeneralChannel(channels, zoneChannel) end
   return ns.PickAdChannel(channels, zoneChannel)
+end
+-- Where ads go (Settings, Customers): "trade" (or Services), "general", "say" or "yell".
+local AD_WHERE = { trade = "Trade", general = "General", say = "Say", yell = "Yell" }
+local function adWhere()
+  local w = ns.db and ns.db.settings.adChannel
+  return AD_WHERE[w] and w or "trade"
 end
 
 function ns:PostAd(kind)
   local wait = AD_COOLDOWN - (GetTime() - (lastAd[kind] or 0))
   if wait > 0 then ns:Print(("Wait %d seconds before posting again."):format(math.ceil(wait))); return end
-  local number, name = adChannel()
-  if not number then ns:Print("You're not in the Trade or Services channel. Join it in a city first."); return end
   local text = adText(kind)
   if #text > 255 then ns:Print("That ad is too long for chat (255 letters). Right-click the button to shorten it."); return end
+  local where = adWhere()
+  if where == "say" or where == "yell" then
+    SendChatMessage(text, where:upper())
+    lastAd[kind] = GetTime()
+    return
+  end
+  local number, name = adChannel(where)
+  if not number then
+    ns:Print(where == "general" and "You're not in a General channel here. Join it, or pick another channel for ads in Settings, Customers."
+      or "You're not in the Trade or Services channel. Join it in a city first, or pick another channel for ads in Settings, Customers.")
+    return
+  end
   SendChatMessage(text, "CHANNEL", nil, number)
   lastAd[kind] = GetTime()
   ns:Debug("Posted to", name, ":", text)
 end
+function ns.AdWhereLabel() return AD_WHERE[adWhere()] end
 
 StaticPopupDialogs["FOREVER_LEDGER_EDIT_AD"] = {
   text = "Ad text. {professions} becomes your profession links; {water} and {food} your best conjured water and food; {portals} the cities you can portal to.",
@@ -660,7 +690,9 @@ function ns:ShowCustomers(quiet)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         ns:TooltipAddLine(label, 1, 1, 1)
         ns:TooltipAddLine(adText(kind), 0.9, 0.9, 0.9, true)
-        ns:TooltipAddLine("Click to post it in Trade. Right-click to change the text.", T.accent[1], T.accent[2], T.accent[3], true)
+        local whereTo = ns.AdWhereLabel()
+        ns:TooltipAddLine(whereTo == "Trade" and "Click to post it in Trade. Right-click to change the text."
+          or ns.LocalizeText("Click to post it in %s. Right-click to change the text."):format(whereTo), T.accent[1], T.accent[2], T.accent[3], true)
         GameTooltip:Show()
       end)
       b:HookScript("OnLeave", function() GameTooltip:Hide() end)

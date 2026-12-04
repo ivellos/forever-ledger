@@ -28,6 +28,8 @@ local PAGES = {
           help = "Taken off every auction house sale in values and shuffles, at your faction's auction house. Neutral ones (Booty Bay, Gadgetzan, Everlook) take 15%, counted by themselves." },
         { key = "margin", label = "Safety margin", kind = "number", suffix = "%", min = 0, max = 99, after = rework,
           help = "Shuffles and \"buy at or below\" keep this much below an item's worth." },
+        { key = "chainUsualCap", label = "Disenchant and craft results at their usual price", kind = "check", after = function() recalc(); rework() end,
+          help = "On: what a disenchant or a craft makes counts at no more than its usual price this week, so a buyout that pushes today's price up can't make buying look profitable; a real rise counts after a few days. Off: today's price counts straight away (sooner, but a spike can fool it). A drop always counts at once." },
         { key = "actionSeconds", label = "Seconds per craft", kind = "number", suffix = "seconds", min = 1, max = 60,
           help = "Used for the rough profit per hour." },
         { key = "source", label = "Auction house prices from", kind = "choice", after = recalc, options = {
@@ -124,6 +126,9 @@ local PAGES = {
         { key = "postUndercut", label = "Always undercut by", kind = "money", plainUnit = "c",
           after = function() if ns.RefreshPost and AuctionHouseFrame and AuctionHouseFrame:IsShown() then ns:RefreshPost() end end,
           help = "The Post tab prices everything this much under the cheapest listing that isn't yours, and so does Blizzard's Sell tab while the price helper is on (it fills the price box once the listings are in; you can still change it). Type 1 for 1 copper. \"off\": the same price as the cheapest. When the cheapest is yours, yours is matched, never undercut. A group with its own post rule (Groups tab) keeps its own undercut." },
+        { key = "postHours", label = "Auction length", kind = "choice", options = { { 2, "2 hours" }, { 8, "8 hours" }, { 24, "24 hours" } },
+          after = function() if ns.RefreshPost and AuctionHouseFrame and AuctionHouseFrame:IsShown() then ns:RefreshPost() end end,
+          help = "How long the Post tab lists each item, unless you pick another length for it there. A group with its own post rule (Groups tab) keeps its own length." },
         { sub = "Sell tab" },
         { key = "priceHelper", label = "Price helper on the Sell tab", kind = "check",
           help = "Under the Create Auction button: the usual price and the cheapest now, and buttons to fill in 1 copper under the cheapest or the usual price. Says when the cheapest is well below usual." },
@@ -229,6 +234,10 @@ local PAGES = {
           help = "Opens on a new request. /fl customers opens it any time." },
         { key = "customerSound", label = "Sound", kind = "check", help = "The whisper sound with each new request." },
         { key = "customerChat", label = "Requests in chat too", kind = "check", help = "Also print each request in chat." },
+        { sub = "Ads" },
+        { key = "adChannel", label = "Post ads in", kind = "choice", options = {
+            { "trade", "Trade" }, { "general", "General" }, { "say", "Say" }, { "yell", "Yell" } },
+          help = "Where the Customers window's ad buttons post. Trade: the main Trade channel, or Trade (Services) if you're not in Trade. General: the city's or zone's own channel. Say and Yell: only players near you." },
       } },
       { name = "What to look for", rows = {
         { sub = "Services" },

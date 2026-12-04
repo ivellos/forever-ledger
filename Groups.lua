@@ -536,6 +536,8 @@ local function defaults(kind)
   local f = copy(ns.RULE_DEFAULTS[kind])
   local s = ns.db and ns.db.settings
   if kind == "post" and s and type(s.postUndercut) == "number" and s.postUndercut > 0 then f.undercut = s.postUndercut end
+  -- and its auction length (Settings too: a Discord player, December 2, found no way to change it)
+  if kind == "post" and s and ({ [2] = true, [8] = true, [24] = true })[s.postHours] then f.hours = s.postHours end
   return f
 end
 function ns:RuleDefaults(kind) return defaults(kind) end
