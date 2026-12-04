@@ -18,6 +18,8 @@ local _, ns = ...
 -- shuffles[key] = { id, route, name, cap }; the lowest
 -- route cap wins. Typed prices always win. matUsual snapshots automatic Craft limits.
 -- on: buying from it in the Buy queue.
+-- together: buy as a set, only when everything still needed is at or under its price
+--   (ns:ListSetShort, December 4).
 -- max: copper, 0 = no limit set (not bought by the queue), -1 = any price.
 -- qty: Want, how many to buy (what's bought since Buy again counts: e.bought), nil = 1.
 -- anyQty: Want "any" (CurseForge request, October 22): keep buying it while it's at or
@@ -499,6 +501,7 @@ function ns:ExportShoppingList(list)
   -- (Older versions read "search list" / "buy list" and "buy this many"; still written.)
   lines[#lines + 1] = ns:IsSearchList(list) and "search list" or "buy list"
   if list.anyPrice then lines[#lines + 1] = "any price" end
+  if list.together then lines[#lines + 1] = "buy as a set" end
   if not ns:IsSearchList(list) then lines[#lines + 1] = "buy this many" end
   for _, e in ipairs(list.items) do
     local parts = { e.id .. " " .. ns.ItemName(e.id) }
@@ -543,6 +546,9 @@ function ns:ImportShoppingLists(text)
     elseif lower == "any price" then
       if not list then newList() end
       list.anyPrice = true
+    elseif lower == "buy as a set" then
+      if not list then newList() end
+      list.together = true
     elseif lower == "buy this many" or lower == "keep this many" then
       -- (Want is always how many to buy now.)
       if not list then newList() end
@@ -1076,32 +1082,126 @@ end
 -- most-you'd-pay price and (if a number is set) fewer than you want, and the materials
 -- for Craft items that you're short of (not ones a vendor sells).
 -- Returns { { id, limit, want = how many more or nil, list = list name } }.
+-- One list's items and materials still to buy, before other lists' are taken out.
+local function listTargets(list)
+  local out = {}
+  for _, e in ipairs(list.items) do
+    -- Up to (ItemLimit); "off" isn't bought.
+    local limit, how = ns:ItemLimit(list, e)
+    if e.mode ~= "craft" and limit and not ns:ItemDone(e, list) then
+      -- Without a Want number, just one, less what's been bought (crate lists: less
+      -- what you have).
+      local got = ns:BuyMode(list) and (e.bought or 0) or ns:HaveCount(e.id)
+      local want = math.max(0, ns:ListWant(e, how == "any") - got)
+      if want > 0 then
+        out[#out + 1] = { id = e.id, limit = limit, any = how == "any", want = want, list = list.name, suffix = e.suffix }
+      end
+    end
+  end
+  for _, m in ipairs((ns:ListMaterials(list))) do
+    if m.buy > 0 and (not m.vendor or m.vendorAH) and m.limit then
+      out[#out + 1] = { id = m.id, limit = m.limit, any = m.own == "any", want = m.buy, list = list.name }
+    end
+  end
+  return out
+end
+
+---------------------------------------------------------------------------
+-- Buy as a set (Xobekk on Discord, December 4: a craft's list ended half bought, one
+-- material never came back under its price, and the gold sat in materials with nothing
+-- to make). A list with together set buys nothing until everything it still needs is
+-- listed at or under its price, in the numbers it needs, by the saved listings (no older
+-- than prices are trusted, Settings maxAgeHours). Then it buys the scarcest first, so if
+-- one has gone by the time the queue looks, little else has been bought. Someone can
+-- still buy the last ones first; the rest then waits again.
+---------------------------------------------------------------------------
+-- How many a set needs of a target: Want "any" counts as 1.
+local function setNeed(t) return t.want == math.huge and 1 or t.want end
+
+-- The targets a set is short of: { { t = target, n = listed at or under its price, or
+-- nil if unknown } }, and the rest ordered scarcest first (listed over needed). count(t)
+-- returns how many are listed at or under t.limit, or nil if not known.
+function ns.SetShortfall(targets, count)
+  local short, spare = {}, {}
+  for _, t in ipairs(targets) do
+    local n = count(t)
+    if not n or n < setNeed(t) then short[#short + 1] = { t = t, n = n }
+    else spare[t] = n / setNeed(t) end
+  end
+  if #short == 0 then
+    table.sort(targets, function(a, b)
+      if spare[a] ~= spare[b] then return spare[a] < spare[b] end
+      return a.id < b.id
+    end)
+  end
+  return short
+end
+
+-- Listed at or under a target's price, from the saved listings, or nil when they're
+-- unknown or too old to trust.
+local function listedUnder(t)
+  local rec = (ns.db.prices[ns.MarketKey()] or {})[t.id]
+  if not rec then return nil end
+  if t.suffix and ns.SuffixPrice then
+    local m, q, at = ns:SuffixPrice(t.id, t.suffix)
+    if not m or time() - (at or 0) > (ns.db.settings.maxAgeHours or 12) * 3600 then return nil end
+    return (m > 0 and m <= t.limit) and (q or 0) or 0
+  end
+  if time() - (rec.t or 0) > (ns.db.settings.maxAgeHours or 12) * 3600 then return nil end
+  return (ns:CheapListings(t.id, t.limit))
+end
+
+-- The shortfall in words: "Iron Bar (4 of 10 at your price), Coal (none at your
+-- price)", at most three, then "and 2 more".
+function ns.SetWaitingNames(short)
+  local parts = {}
+  for i, s in ipairs(short or {}) do
+    if i > 3 then
+      parts[#parts + 1] = ns.LocalizeText("and %d more"):format(#short - 3)
+      break
+    end
+    local how
+    if s.n == nil then how = ns.LocalizeText("not looked at lately")
+    elseif s.n == 0 then how = ns.LocalizeText("none at your price")
+    else how = ns.LocalizeText("%d of %d at your price"):format(s.n, setNeed(s.t)) end
+    parts[#parts + 1] = ("%s (%s)"):format(ns.ItemName(s.t.id), how)
+  end
+  return table.concat(parts, ", ")
+end
+
+-- What a set list is waiting for: the shortfall as above (empty when it's ready), or nil
+-- for a list that isn't bought as a set.
+function ns:ListSetShort(list)
+  if not (list and list.on and list.together) then return nil end
+  return ns.SetShortfall(listTargets(list), listedUnder)
+end
+
 function ns:ShoppingTargets()
-  local out, seen = {}, {}
+  local out, seen, heldSeen = {}, {}, {}
   for _, list in ipairs(data().lists) do
     -- Only lists ticked "Buy from this list in the Buy queue".
     if list.on then
-      for _, e in ipairs(list.items) do
-        -- Up to (ItemLimit); "off" isn't bought.
-        local limit, how = ns:ItemLimit(list, e)
-        if e.mode ~= "craft" and limit and not seen[e.id] and not ns:ItemDone(e, list) then
-          -- Without a Want number, just one, less what's been bought (crate lists: less
-          -- what you have).
-          local got = ns:BuyMode(list) and (e.bought or 0) or ns:HaveCount(e.id)
-          local want = math.max(0, ns:ListWant(e, how == "any") - got)
-          if want > 0 then
-            seen[e.id] = true
-            out[#out + 1] = { id = e.id, limit = limit, any = how == "any", want = want, list = list.name, suffix = e.suffix }
+      local targets = listTargets(list)
+      local short = list.together and ns.SetShortfall(targets, listedUnder)
+      local held = short and #short > 0
+      for _, t in ipairs(targets) do
+        if held then
+          -- Shown in the queue as waiting for the rest of the set, never bought.
+          if not seen[t.id] and not heldSeen[t.id] then
+            heldSeen[t.id] = true
+            t.held = short
+            out[#out + 1] = t
           end
-        end
-      end
-      for _, m in ipairs((ns:ListMaterials(list))) do
-        if m.buy > 0 and (not m.vendor or m.vendorAH) and m.limit and not seen[m.id] then
-          seen[m.id] = true
-          out[#out + 1] = { id = m.id, limit = m.limit, any = m.own == "any", want = m.buy, list = list.name }
+        elseif not seen[t.id] then
+          seen[t.id] = true
+          out[#out + 1] = t
         end
       end
     end
+  end
+  -- An item another list buys now isn't also shown as waiting.
+  for i = #out, 1, -1 do
+    if out[i].held and seen[out[i].id] then table.remove(out, i) end
   end
   return out
 end
@@ -1109,10 +1209,13 @@ end
 -- How many more of an item the lists you buy from still want, read from the lists
 -- themselves right now. The Buy queue checks this just before every purchase from a
 -- list and never buys more (owner's test, October 3: 601 Strange Dust bought for a list
--- whose Want showed 2).
+-- whose Want showed 2). An item whose set is still waiting: 0, and "set".
 function ns:ListStillWanted(id)
   for _, t in ipairs(ns:ShoppingTargets()) do
-    if t.id == id then return t.want or 0 end
+    if t.id == id then
+      if t.held then return 0, "set" end
+      return t.want or 0
+    end
   end
   return 0
 end

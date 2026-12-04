@@ -140,8 +140,8 @@ local function buildQueue()
     local waiting = {}
     for _, t in ipairs(ns:ShoppingTargets()) do
       local n, avg = ns:CheapListings(t.id, t.limit)
-      local e = { id = t.id, limit = t.limit, any = t.any, reason = "list", list = t.list, want = t.want, n = n, cost = avg, suffix = t.suffix }
-      if n == 0 then e.waiting = true; waiting[#waiting + 1] = e else add("lists", e) end
+      local e = { id = t.id, limit = t.limit, any = t.any, reason = "list", list = t.list, want = t.want, n = n, cost = avg, suffix = t.suffix, held = t.held }
+      if n == 0 or t.held then e.waiting = true; waiting[#waiting + 1] = e else add("lists", e) end
     end
     for _, e in ipairs(waiting) do add("lists", e) end
   end
@@ -923,7 +923,11 @@ Q.listLeft = listLeft   -- (for the tests)
 -- when they're taken as lost, not after the usual two minutes (Codex review, November 9).
 local function listHasAll(e)
   local waiting, newest = unanswered(e.id)
-  if waiting > 0 then
+  -- Its list is bought as a set and something else on it isn't cheap enough now
+  -- (ShoppingLists.lua ns:ListSetShort): looked at again in 20 seconds.
+  if waiting == 0 and select(2, ns:ListStillWanted(e.id)) == "set" then
+    finishTarget("waiting for the rest of its set to be at or under your price.", 20)
+  elseif waiting > 0 then
     finishTarget(("the list has all it wants, counting %d still waiting for an answer."):format(waiting),
       LATE_SECONDS - (GetTime() - newest) + 1)
   else
@@ -1906,7 +1910,10 @@ local function laneRow(L, i)
     GameTooltip:SetItemByID(self.entry.id)
     ns:TooltipAddLine(" ")
     ns:TooltipAddLine(reasonLine(self.entry), T.accent[1], T.accent[2], T.accent[3], true)
-    if self.entry.waiting then
+    if self.entry.held then
+      ns:TooltipAddLine(ns.LocalizeText("Waiting for the rest of the set: %s is bought as a set, so nothing on it is bought until everything is at or under your price. Still waiting for %s."):format(
+        self.entry.list or "", ns.SetWaitingNames(self.entry.held)), 1, 0.82, 0, true)
+    elseif self.entry.waiting then
       ns:TooltipAddLine("Waiting: none listed at or under your price at the last search. Raise Up to on the list, or click Search all on the list again later.", 1, 0.82, 0, true)
     end
     if self.entry.stale then
@@ -2912,6 +2919,24 @@ local function buildListsView(parent)
   end)
   v.any:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+  -- Buy as a set (Xobekk, December 4): nothing is bought until everything still needed
+  -- is at or under its price, so a craft's list isn't left half bought.
+  v.set = T:Check(v, function(self)
+    local list = currentList()
+    if list then list.together = self:GetChecked() or nil; Q.built = 0; refreshLists() end
+  end)
+  v.set:SetPoint("LEFT", v.any.label, "RIGHT", 14, 0)
+  v.set.label:SetText("Buy as a set")
+  v.set:SetHitRectInsets(0, -(v.set.label:GetStringWidth() + 8), 0, 0)
+  v.set:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    ns:TooltipAddLine("Buy as a set", 1, 1, 1)
+    ns:TooltipAddLine("For a craft's materials: the Buy queue buys nothing from this list until everything it still needs is listed at or under your price, then buys the scarcest first. So you aren't left with half the materials while one never gets cheap enough.", nil, nil, nil, true)
+    ns:TooltipAddLine("Someone else can still buy the last ones before you do; the rest then waits again.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  v.set:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
   -- Add an item: shift-click, drag, or type its name; the most you'd pay; how many.
   v.add = hinted(v, 196, "Shift-click, drag or type an item", "LEFT")
   v.add:SetPoint("TOPLEFT", 10, -98)
@@ -3551,6 +3576,8 @@ refreshLists = function()
   if list and not v.allowance:IsEditing() then v.allowance:SetValue(ns:ListAllowance(list)) end
   v.any:SetShown(list ~= nil and not search)
   v.any:SetChecked(list and list.anyPrice)
+  v.set:SetShown(list ~= nil and not search)
+  v.set:SetChecked(list and list.together)
   v.max:SetShown(not search)
   v.qty:SetShown(not search)
   v.addB:ClearAllPoints()
@@ -3792,6 +3819,7 @@ refreshLists = function()
   -- How far along the list is (lists are kept, so the same one works again next raid:
   -- what you have is counted afresh every time).
   local craftsReady = 0
+  local setShort = ns:ListSetShort(list)
   if list then
     for _, e in ipairs(list.items) do
       if e.mode == "craft" and not ns:ItemDone(e, list) then craftsReady = craftsReady + 1 end
@@ -3808,6 +3836,9 @@ refreshLists = function()
       or "|cff7fd39cComplete: you have everything on this list.|r")
   elseif craftsReady > 0 and matsShort == 0 and done + craftsReady == #list.items then
     v.info:SetText(ns.LocalizeText("|cff7fd39cYou have all the materials:|r %d to craft, then it's complete."):format(craftsReady))
+  elseif setShort and #setShort > 0 then
+    v.info:SetText(ns.LocalizeText("|cffffd100Buying as a set:|r nothing is bought until everything is at or under your price. Waiting for %s."):format(
+      ns.SetWaitingNames(setShort)))
   elseif not ns:IsAHOpen() then
     v.info:SetText(estimateText(list) .. ns.LocalizeFormatted("%d of %d items done%s. Open the auction house to search and buy.", done, #list.items,
       matsShort > 0 and ns.LocalizeText((", %d %s short"):format(matsShort, matsShort == 1 and "material" or "materials")) or ""))

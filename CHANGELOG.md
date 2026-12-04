@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Settings, Customers: **Post ads in** Trade, General, Say or Yell (the Customers window's ad buttons).
 - Settings, Prices: **Disenchant and craft results at their usual price** can be turned off, so a rise in a material's price counts straight away.
 - Shopping lists: shift-click an item to link it in chat, ctrl-click to try it on.
+- Shopping lists: **Buy as a set**, so the Buy queue buys a list only when everything on it is at or under your price, scarcest first; a craft's materials aren't left half bought.
 
 ### Changed
 

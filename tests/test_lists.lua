@@ -277,3 +277,81 @@ T.test("Crate lists count purchases still in the mail", function()
   ns.db.onTheWay = { [ME] = { [ID] = { n = 6, base = 4, t = S.now } } }
   T.eq(ns:ListStillWanted(ID), 0)
 end)
+
+---------------------------------------------------------------------------
+-- Buy as a set (Xobekk, December 4): nothing bought until everything is cheap enough
+---------------------------------------------------------------------------
+T.test("Buy as a set: waits until every item is listed at or under its price", function()
+  local list = buyList({ id = 50060, max = 100, qty = 4 }, { together = true })
+  list.items[2] = { id = 50061, max = 200, qty = 2 }
+  price(50060, { m = 90, q = 10, l = "90:6,120:10" })
+  price(50061, { m = 250, q = 5, l = "250:5" })
+  T.eq(ns:ListStillWanted(50060), 0, "the set isn't ready: nothing bought")
+  T.eq(select(2, ns:ListStillWanted(50060)), "set")
+  local short = ns:ListSetShort(list)
+  T.eq(#short, 1); T.eq(short[1].t.id, 50061); T.eq(short[1].n, 0)
+  local targets = ns:ShoppingTargets()
+  T.eq(#targets, 2, "both still shown, as waiting")
+  T.ok(targets[1].held and targets[2].held)
+  -- The second item comes down: now both are bought.
+  price(50061, { m = 150, q = 5, l = "150:3,250:5" })
+  T.eq(ns:ListStillWanted(50060), 4)
+  T.eq(ns:ListStillWanted(50061), 2)
+  T.eq(#ns:ListSetShort(list), 0)
+end)
+
+T.test("Buy as a set: too few at the price, or prices too old, still waits", function()
+  local list = buyList({ id = 50062, max = 100, qty = 10 }, { together = true })
+  price(50062, { m = 90, q = 20, l = "90:6,150:20" })
+  T.eq(ns:ListStillWanted(50062), 0, "6 at the price, 10 wanted")
+  T.eq(ns:ListSetShort(list)[1].n, 6)
+  price(50062, { m = 90, q = 20, l = "90:12", t = S.now - 13 * 3600 })
+  T.eq(ns:ListSetShort(list)[1].n, nil, "older than prices are trusted: unknown")
+  T.eq(ns:ListStillWanted(50062), 0)
+  price(50062, { m = 90, q = 20, l = "90:12" })
+  T.eq(ns:ListStillWanted(50062), 10)
+end)
+
+T.test("Buy as a set: scarcest first, and what's bought isn't needed again", function()
+  local list = buyList({ id = 50063, max = 100, qty = 2 }, { together = true })
+  list.items[2] = { id = 50064, max = 100, qty = 5 }
+  price(50063, { m = 50, q = 40, l = "50:40" })
+  price(50064, { m = 50, q = 6, l = "50:6" })
+  local targets = ns:ShoppingTargets()
+  T.eq(targets[1].id, 50064, "6 listed for 5 wanted goes first")
+  T.eq(targets[2].id, 50063)
+  ns:NoteListPurchase(50064, 5)
+  price(50064, { m = 50, q = 1, l = "50:1" })
+  T.eq(ns:ListStillWanted(50063), 2, "the bought item no longer holds the set")
+end)
+
+T.test("Buy as a set: another list buying the same item isn't held back", function()
+  local set = buyList({ id = 50065, max = 100, qty = 1 }, { together = true })
+  set.items[2] = { id = 50066, max = 100, qty = 1 }
+  local plain = ns:NewShoppingList("Other")
+  plain.on = true
+  plain.items[1] = { id = 50065, max = 100, qty = 3 }
+  price(50065, { m = 50, q = 10, l = "50:10" })
+  price(50066, { m = 500, q = 10, l = "500:10" })
+  T.eq(ns:ListStillWanted(50065), 3, "the other list's Want")
+  local n = 0
+  for _, t in ipairs(ns:ShoppingTargets()) do if t.id == 50065 then n = n + 1 end end
+  T.eq(n, 1, "one row for it")
+end)
+
+T.test("Buy as a set: waiting names, and shared with the list", function()
+  local short = { { t = { id = 50067, want = 10 }, n = 4 }, { t = { id = 50068, want = 1 }, n = 0 },
+    { t = { id = 50069, want = 1 } }, { t = { id = 50070, want = 1 }, n = 0 }, { t = { id = 50071, want = 1 }, n = 0 } }
+  local text = ns.SetWaitingNames(short)
+  T.ok(text:find("(4 of 10 at your price)", 1, true), text)
+  T.ok(text:find("(none at your price)", 1, true))
+  T.ok(text:find("(not looked at lately)", 1, true))
+  T.ok(text:find("and 2 more", 1, true))
+  local list = buyList({ id = 50060, max = 100 }, { together = true })
+  local shared = ns:ExportShoppingList(list)
+  T.ok(shared:find("buy as a set", 1, true))
+  ns.db.shopping.lists = {}
+  T.ok(ns:ImportShoppingLists(shared))
+  T.eq(ns.db.shopping.lists[1].together, true)
+  T.eq(ns.db.shopping.lists[1].on, false, "imports never buy by themselves")
+end)
