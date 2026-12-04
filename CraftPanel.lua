@@ -963,9 +963,19 @@ local function fillRecipe(v, recipeID)
   local withMake = false
   for _, m in ipairs(q.mats) do if m.makeCost then withMake = true end end
   local y = 54
-  local function put(r, h)
+  local function put(r, h, wrap)
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", v, "TOPLEFT", 12, -y)
     placeColumns(r, withMake)
+    -- A long material name goes onto a second line rather than being cut off (Frank's
+    -- screenshot, December 4: "1 x Refreshing Spring W..." with room to spare below).
+    r.name:SetWordWrap(wrap and true or false)
+    if r.name.SetMaxLines then r.name:SetMaxLines(wrap and 2 or 1) end
+    local rowH = 16
+    if wrap then
+      local sh = r.name:GetStringHeight() or 0
+      if sh > 16 then rowH = math.ceil(sh) + 1; h = (h or 17) + rowH - 16 end
+    end
+    r:SetHeight(rowH)
     r:Show()
     y = y + (h or 17)
   end
@@ -989,7 +999,7 @@ local function fillRecipe(v, recipeID)
     r.buy:SetText(money(m.buyCost, making))
     if m.vendor > 0 and m.bought == 0 and not making then r.buy:SetText(money(m.buyCost) .. GRAY .. " v|r") end
     r.make:SetText(m.makeCost and money(m.makeCost, not making) or "")
-    put(r)
+    put(r, nil, true)
     if m.buyCost then buyAll = buyAll + m.buyCost else buyKnown = false end
     for _, p in ipairs(m.parts or {}) do
       local pr = row()
@@ -999,7 +1009,7 @@ local function fillRecipe(v, recipeID)
       pr.have:SetText(""); pr.buy:SetText("")
       -- One part costs what making costs, shown just above: its price only when there are several.
       pr.make:SetText(#m.parts > 1 and (GRAY .. (p.cost and ns.MoneyShort(p.cost) or "?") .. "|r") or "")
-      put(pr, 15)
+      put(pr, 15, true)
     end
   end
   for i = used + 1, #v.rows do v.rows[i]:Hide() end
