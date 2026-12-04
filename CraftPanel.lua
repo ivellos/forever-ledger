@@ -237,6 +237,14 @@ local function cookingOpen()
 end
 ns.CraftCookingOpen = cookingOpen
 
+-- The open profession is at the skill cap: no skill point lines (Frank, December 3).
+local SKILL_CAP = 300
+local function skillMaxed()
+  local TS = C_TradeSkillUI
+  local base = TS and call(TS.GetBaseProfessionInfo)
+  return type(base) == "table" and (base.skillLevel or 0) >= SKILL_CAP
+end
+
 -- Which profession the window shows (the Most profit list is redone when it changes).
 local function openProfession()
   local TS = C_TradeSkillUI
@@ -971,7 +979,10 @@ local function fillRecipe(v, recipeID)
   -- Details, at the bottom above the shopping list
   local lines = {}
   local function line(...) lines[#lines + 1] = { ... } end
-  if q.chance == 0 then
+  local maxed = skillMaxed()
+  if maxed then
+    -- nothing about skill points at the cap
+  elseif q.chance == 0 then
     line("Skill point", GRAY .. ns.LocalizeText("none (gray)") .. "|r", "Skill point", "A gray recipe gives no more skill.")
   elseif q.perPoint then
     local color = DIFFICULTY[rec.d] and DIFFICULTY[rec.d][4] or ""
@@ -1001,7 +1012,7 @@ local function fillRecipe(v, recipeID)
   if rec2 and rec2.t then line("Prices from", ns.Age(rec2.t), "Prices from", "When the auction house last priced what this recipe makes. A full scan updates every price.") end
   -- Legacy perks, read from the game for this character (typed in only when it can't say).
   local overtime = legacyPct("overtime") or 0
-  if overtime > 0 and q.chance and q.chance > 0 and q.chance < 1 then
+  if overtime > 0 and not maxed and q.chance and q.chance > 0 and q.chance < 1 then
     line("Working Overtime", ns.LocalizeText("skill points %d%% more likely"):format(overtime),
       "Working Overtime", "Your Legacy perk, read from the game for this character: a skill point from this recipe counted as that much more likely (a share of its chance), so each point costs less.")
   end
@@ -1292,6 +1303,7 @@ dockBar = function(to)
   bar:ClearAllPoints()
   bar:SetPoint("TOPLEFT", to, "TOPRIGHT")
   bar:SetPoint("BOTTOMLEFT", to, "BOTTOMRIGHT")
+  if ns.CraftNoteMove then ns.CraftNoteMove("strip moved to " .. ((to.GetName and to:GetName()) or "our panel")) end
 end
 
 -- Tab-sized frames standing in a column beside the window: other addons' tabs that
@@ -1494,13 +1506,22 @@ local function frameName(f)
   return (ok and name) or "?"
 end
 
-local function placeTab(bar)
+-- The coin's last moves, for /fl api (Frank, December 3: it still moved on profession switches).
+local coinMoves = {}
+local function noteMove(text)
+  coinMoves[#coinMoves + 1] = ("%.1f %s"):format(GetTime and (GetTime() % 1000) or 0, text)
+  if #coinMoves > 8 then table.remove(coinMoves, 1) end
+end
+ns.CraftNoteMove = noteMove
+
+local placeTab
+placeTab = function(bar, settled)
   local barTop = bar:GetTop()
   if not barTop then return end
   local x, step, size, shown = gameTabs(bar)
   -- The game hides its tabs for a moment while it switches professions: the coin stays put
   -- (Frank, December 3: it flashed below the window, under the other tabs, then came back).
-  if #shown == 0 and tab.where then return end
+  if #shown == 0 and tab.where then noteMove("kept (no game tabs)"); return end
   if #shown > 0 then dressTab(shown) end
   local game = {}
   for _, t in ipairs(shown) do game[t] = true end
@@ -1530,7 +1551,27 @@ local function placeTab(bar)
     end
   end
   tab:SetSize(tab.dressW or size, tab.dressH or size)
-  tab:ClearAllPoints()
+  -- Once placed, a move waits a moment and happens only if it still holds then: while the
+  -- game switches professions its tabs stand somewhere else for a frame or two.
+  local function apply(y, where)
+    local p = tab.placed
+    local same = p and math.abs(p.x - x) <= 1 and math.abs(p.y - y) <= 1
+    if p and not same and not settled then
+      local token = {}
+      tab.pending = token
+      C_Timer.After(0.3, function()
+        if tab.pending == token and ProfessionsFrame:IsShown() then placeTab(bar, true) end
+      end)
+      noteMove(("waiting (%s %d)"):format(where, math.floor(y + 0.5)))
+      return
+    end
+    tab.pending = nil
+    if same and tab:GetNumPoints() > 0 then return end
+    tab:ClearAllPoints()
+    tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, y)
+    tab.placed = { x = x, y = y }
+    noteMove(("%s %d, strip on %s"):format(where, math.floor(y + 0.5), frameName(select(2, bar:GetPoint(1)) or bar)))
+  end
   -- Above the game's top tab when there's room and nothing else is in that spot (Frank,
   -- December 1): then it stays put whatever the other addons put under the tabs.
   if first then
@@ -1544,8 +1585,8 @@ local function placeTab(bar)
       end
     end
     if not blocker then
-      tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, y)
       tab.where = "above"
+      apply(y, "above")
       return
     end
     tab.where = ("under (top game tab %d below the top, step %d, size %d; in the way: %s)"):format(
@@ -1553,7 +1594,7 @@ local function placeTab(bar)
   else
     tab.where = "under"
   end
-  tab:SetPoint("TOPLEFT", bar, "TOPLEFT", x, lowest and (lowest - step) or -52)
+  apply(lowest and (lowest - step) or -52, "under")
 end
 
 -- For /fl api: the frames beside the window that aren't the game's tabs or on the strip.
@@ -1722,7 +1763,7 @@ function ns.CraftPanelReport()
       if t and t.GetParent and t:GetParent() == bar then moved = moved + 1 end
     end
     for i, t in pairs(bar.Tabs or {}) do if t ~= tab then others = others + 1 end end
-    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; coin %s, look %s, panel at %s; also beside the window: %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, tostring(tab and tab.where), tostring(tab and tab.dressNote), tostring(panel and panel.covered), strayNames(bar))
+    strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; coin %s, look %s, panel at %s; also beside the window: %s; coin's last moves (seconds): %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, tostring(tab and tab.where), tostring(tab and tab.dressNote), tostring(panel and panel.covered), strayNames(bar), #coinMoves > 0 and table.concat(coinMoves, ", ") or "none")
   end
   return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
