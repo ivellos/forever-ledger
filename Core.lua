@@ -1857,6 +1857,7 @@ function ns:ApiReport()
     table.sort(found)
     return #found > 0 and table.concat(found, ", ") or "none"
   end)
+  try("Legacy ranks", function() return ns.CraftLegacyReport and ns.CraftLegacyReport() or "not loaded" end)
   try("Legacy spells", function()
     local out = {}
     local getName = C_Spell and C_Spell.GetSpellName or GetSpellInfo

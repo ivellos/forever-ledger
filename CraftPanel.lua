@@ -257,22 +257,115 @@ end
 -- current percentage (Frank, December 3: Master Chef rank 4 reads "a 30% chance", Working
 -- Overtime rank 5 "by 10%"). Read from the game, so nothing is typed in: 0 without the perk,
 -- nil when the game can't say (then Settings' Master Chef number counts).
+-- But the spell's text can be a rank behind (Frank, December 4: Master Chef rank 4's Legacy
+-- tooltip says 40%, its spell text 30%), so the rank comes first from the Legacy tree the
+-- window shows (C_Traits), with the tooltip text for that rank; the spell text is the fallback.
 local LEGACY = { chef = 1225457, overtime = 1225451 }
-local legacyCache = {}
+local PER_RANK = { chef = 10 }   -- the Legacy tooltip: 40% at rank 4, 50% at 5
+local legacyCache, legacySeen = {}, {}
+
+-- Where each perk sits in the trait trees: [spellID] = { config, node, entry }, looked up once.
+local traitAt, traitNote
+local function findTraits()
+  if traitAt then return traitAt end
+  traitAt = {}
+  local CT = C_Traits
+  if not (CT and CT.GetConfigInfo and CT.GetTreeNodes and CT.GetNodeInfo and CT.GetEntryInfo and CT.GetDefinitionInfo) then
+    traitNote = "no C_Traits"
+    return traitAt
+  end
+  local want = {}
+  for _, id in pairs(LEGACY) do want[id] = true end
+  local configs, nConf, nNodes = {}, 0, 0
+  local function add(id) if type(id) == "number" and id > 0 and not configs[id] then configs[id] = true; nConf = nConf + 1 end end
+  for sys = 1, 100 do add(call(CT.GetConfigIDBySystemID, sys)) end
+  for tree = 1, 2000 do add(call(CT.GetConfigIDByTreeID, tree)) end
+  add(C_ClassTalents and call(C_ClassTalents.GetActiveConfigID))
+  for config in pairs(configs) do
+    local info = call(CT.GetConfigInfo, config)
+    for _, tree in ipairs(type(info) == "table" and info.treeIDs or {}) do
+      for _, node in ipairs(call(CT.GetTreeNodes, tree) or {}) do
+        nNodes = nNodes + 1
+        local ni = call(CT.GetNodeInfo, config, node)
+        for _, entry in ipairs(type(ni) == "table" and ni.entryIDs or {}) do
+          local ei = call(CT.GetEntryInfo, config, entry)
+          local di = type(ei) == "table" and ei.definitionID and call(CT.GetDefinitionInfo, ei.definitionID)
+          local spell = type(di) == "table" and di.spellID
+          if spell and want[spell] then traitAt[spell] = { config = config, node = node, entry = entry } end
+        end
+      end
+    end
+  end
+  traitNote = ("%d trait setups, %d nodes looked at"):format(nConf, nNodes)
+  return traitAt
+end
+
+-- A perk's rank from the trait tree, and the percentage its tooltip gives at that rank.
+local function traitRank(id)
+  local at = findTraits()[id]
+  if not at then return nil end
+  local ni = call(C_Traits.GetNodeInfo, at.config, at.node)
+  if type(ni) ~= "table" then return nil end
+  local rank, max = ni.activeRank or ni.currentRank, ni.maxRanks
+  local pct
+  if rank and rank > 0 and C_TooltipInfo and C_TooltipInfo.GetTraitEntry then
+    local data = call(C_TooltipInfo.GetTraitEntry, at.entry, rank)
+    for _, l in ipairs(type(data) == "table" and data.lines or {}) do
+      local t = l.leftText
+      -- the first line with a percentage that isn't the next rank's
+      if type(t) == "string" and t:find("%d+%%") then pct = tonumber(t:match("(%d+)%%")); break end
+    end
+  end
+  return rank, max, pct
+end
+
 local function legacyPct(key)
   local v = legacyCache[key]
   if v ~= nil then return v end
   local id = LEGACY[key]
   if not (id and IsPlayerSpell) then return nil end
   if not IsPlayerSpell(id) then legacyCache[key] = 0; return 0 end
+  local seen = { }
+  local rank, max, tipPct = traitRank(id)
+  seen.rank, seen.max, seen.tip = rank, max, tipPct
   local desc = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)
-  local pct = type(desc) == "string" and tonumber(desc:match("(%d+)%%")) or nil
-  legacyCache[key] = pct   -- (not kept while the text isn't loaded yet: asked again next time)
+  seen.text = type(desc) == "string" and tonumber(desc:match("(%d+)%%")) or nil
+  local pct = tipPct
+  if not pct and rank and PER_RANK[key] then pct = rank * PER_RANK[key] end
+  if not pct then pct = seen.text end
+  seen.used = pct
+  legacySeen[key] = seen
+  legacyCache[key] = pct   -- (not kept while nothing could be read yet: asked again next time)
   return pct
 end
 ns.CraftLegacyPct = legacyPct
+
+-- For /fl api: what each way of reading the perks gave.
+function ns.CraftLegacyReport()
+  local out = {}
+  for _, key in ipairs({ "chef", "overtime" }) do
+    legacyCache[key] = nil
+    legacyPct(key)
+    local s = legacySeen[key]
+    local name = key == "chef" and "Master Chef" or "Working Overtime"
+    if s then
+      out[#out + 1] = ("%s: rank %s/%s, tooltip %s%%, spell text %s%%, counted %s%%"):format(name,
+        tostring(s.rank), tostring(s.max), tostring(s.tip), tostring(s.text), tostring(s.used))
+    else
+      out[#out + 1] = name .. ": " .. tostring(legacyCache[key])
+    end
+  end
+  return table.concat(out, "; ") .. " (" .. tostring(traitNote or "trees not looked at") .. ")"
+end
+
 -- Points spent or reset: read again.
-ns:On("SPELLS_CHANGED", function() legacyCache = {} end)
+local function forget()
+  legacyCache = {}
+  if traitAt and not next(traitAt) then traitAt = nil end   -- found nothing: look again
+end
+ns:On("SPELLS_CHANGED", forget)
+ns:On("TRAIT_CONFIG_UPDATED", forget)
+ns:On("TRAIT_NODE_CHANGED", forget)
 
 local function bonusNow()
   if not cookingOpen() then return 0 end
