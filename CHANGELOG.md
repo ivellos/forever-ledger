@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Help: the longer entries are split into short paragraphs, so they are easier to read.
 
+### Fixed
+
+- Whispers no longer cause "cannot be accessed while tainted" errors after using the Customers window's Whisper button: it now puts the player's name in chat, and clicking it there opens the whisper.
+
 ### Removed
 
 - Prices for CraftProfit (added in 0.31.0): Forever Ledger is building crafting profits of its own instead, in the tooltips now and in the profession window next.

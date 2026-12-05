@@ -637,10 +637,23 @@ refresh = function()
         if C_PartyInfo and C_PartyInfo.InviteUnit then C_PartyInfo.InviteUnit(who) elseif InviteUnit then InviteUnit(who) end
       end, 20)
       r.invite:SetPoint("RIGHT", r.done, "LEFT", -4, 0)
+      -- Opening the whisper ourselves (ChatFrame_SendTell) left the chat box tainted, and
+      -- every whisper after it failed in the game's chat history ("cannot be accessed
+      -- while tainted", Frank's BugSack, December 5, 36 times). So the button puts the
+      -- name in chat as the game's own player link; clicking it opens the whisper from
+      -- the game's code.
       r.whisper = T:Button(r, "Whisper", 64, function(self)
         local who = self:GetParent().entry.who
-        if ChatFrame_SendTell then ChatFrame_SendTell(who) end
+        if not who or who == "" then return end
+        ns:Print(ns.LocalizeText("Click %s to whisper them."):format(("|Hplayer:%s|h|cffffd100[%s]|r|h"):format(who, who)))
       end, 20)
+      r.whisper:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        ns:TooltipAddLine("Whisper", 1, 1, 1)
+        ns:TooltipAddLine("Puts their name in chat: click it there to whisper them.", nil, nil, nil, true)
+        GameTooltip:Show()
+      end)
+      r.whisper:HookScript("OnLeave", function() GameTooltip:Hide() end)
       r.whisper:SetPoint("RIGHT", r.invite, "LEFT", -4, 0)
       -- Hover for the whole message.
       r:SetScript("OnEnter", function(self)
