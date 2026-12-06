@@ -53,7 +53,7 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 
 ## Professions
 
-- **Crafting profits in the profession window**: each recipe's cost to make at today's prices, what it sells for and the profit, beside the recipe list, with which of your characters can make it.
+- **Crafting profits in the profession window**: in the addon since 0.32.0 (each recipe's profit per craft in the game's list, and a panel beside it with the materials bought or made, what a skill point costs and the most profitable recipes, learned or not). Next: more polish from players' feedback.
 - **Craftsman's Writs**: in the addon since 0.27.0 (every order, the cheapest way to fill it and the cost per reputation, with a shopping list). Next: the orders read from the game's own data instead of player guides.
 - **Enchant ratings**: which enchants are worth making and selling.
 - **Trainers**: pin the nearest trainer of the tier you need.

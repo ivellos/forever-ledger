@@ -173,15 +173,14 @@ end
 -- { ..., fix = true } a fix (a wrench). The small ones share one card.
 ---------------------------------------------------------------------------
 ns.WHATS_NEW = {
-  version = "0.31.0",
+  version = "0.32.0",
   lines = {
-    { "Tooltips, rebuilt: short, with Shift for the details; on a stack, each and the whole stack side by side.", major = true },
-    { "Craft it and recipes: the profit when one of your characters can craft an item; on recipes, who knows it, who can learn it and when it pays for itself." },
-    { "Prices for CraftProfit: Forever Ledger is one of CraftProfit's price sources, with your own scans." },
-    { "Hours from your other account: with sync on, the last week's hour-by-hour prices fill in from your other account." },
-    { "Gaps in price graphs: a dotted line holds the last price where scans are far apart.", change = true },
-    { "Hidden game text: no more secret string value errors from tooltips, trainers, item links or the chat window.", fix = true },
-    { "Smoother sync: no stutter when your other account comes online after a long time apart.", fix = true },
+    { "Crafting profits in the profession window: every recipe's profit per craft in the game's list, and a panel beside it with the materials, what a skill point costs and the most profitable recipes.", major = true },
+    { "Buy as a set: a shopping list can wait until everything on it is at or under your price, so a craft's materials aren't left half bought." },
+    { "Auction length: pick 2, 8 or 24 hours for the Post tab." },
+    { "Ads where you want them: the Customers window's ads go to Trade, General, Say or Yell." },
+    { "Disenchant values at today's prices: the usual-price cap can be turned off, so a price rise counts straight away.", change = true },
+    { "Whisper errors: no more cannot be accessed while tainted errors on whispers after using the Customers window's Whisper button.", fix = true },
   },
 }
 

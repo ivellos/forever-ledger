@@ -39,7 +39,7 @@
 ### Buying
 - **Buy queue:** flips, watched items and shopping list items on Forever Ledger's own Buy tab in the auction house window, best profit you can afford first (or the best return on what you spend, with Profit %); click Buy or scroll over it to buy the next one (or, for flips, scroll anywhere on screen), a stack of materials in one tick.
 - **Spend at most:** cap what the queue spends each auction house visit, or always keep some gold back for repairs.
-- **Shopping lists:** Search all checks the whole list at once (even one version, "of the Monkey"); Have shows what you own across your characters; tick to buy (type any in Want to keep buying whatever is under your price) from it with how many you want and the most you'll pay; craft or buy, whichever is cheaper. Add a shuffle's materials in one click; each price limit says where it came from. Share a list as text.
+- **Shopping lists:** Search all checks the whole list at once (even one version, "of the Monkey"); Have shows what you own across your characters; tick to buy (type any in Want to keep buying whatever is under your price) from it with how many you want and the most you'll pay; craft or buy, whichever is cheaper. Add a shuffle's materials in one click; each price limit says where it came from. Buy as a set, so a craft's materials are bought only when all are at your price. Share a list as text.
 ### Selling
 - **Post tab:** everything in your bags, grouped, with a price ready for each from the listings right now and its group's post rule (match the cheapest, or always undercut by an amount you choose; never below a floor). Post, Skip, or scroll to post the next one.
 - **Groups and rules:** built-in groups that sort themselves by item type (cloth, herbs, gear by level...) and your own, each with rules for posting, buying, vendoring and crafting.
@@ -48,6 +48,7 @@
 - **Sell protection:** a warning, and Post grayed out, before you list something for less than a vendor pays.
 
 ### Crafting and professions
+- **In the profession window:** each recipe's profit per craft in the game's own list, and a panel beside it: what it sells for on the auction house, to a vendor or by disenchanting, its materials bought or made (whichever is cheaper), what a skill point costs, the most profitable recipes, learned or not, and Add materials to a shopping list.
 - **Professions:** every recipe of your professions, even ones you haven't seen yet, who knows it, where to get it, the skill needed and profit per craft; filter by where it's from or what you can learn now, and sort by any column. Trainers, Crates and Writs are tabs beside them.
 - **Waylaid Crates:** the cheapest way to fill each crate at today's prices, and gold per Merchant's Favor.
 - **Craftsman's Writs:** every writ order, the cheapest way to get what it asks for (bought or made), and what each point of reputation costs; put what you need on a shopping list in one click.
