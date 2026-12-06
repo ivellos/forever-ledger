@@ -3241,7 +3241,16 @@ local function listRow(i)
       end
     end
     ns:TooltipAddLine("Click to search for it on the auction house.", 0.6, 0.6, 0.6)
-    ns:TooltipAddLine("Shift-click to link it in chat, Ctrl-click to try it on.", 0.6, 0.6, 0.6)
+    -- What the modified clicks do here, as the price click is set (Frank's is Ctrl-click,
+    -- which opens the price window instead of trying it on, December 5).
+    local s = ns.db.settings
+    local priceClick = s.priceWindow ~= false and ns.PriceClickName and ns:PriceClickName()
+    if priceClick then
+      ns:TooltipAddLine(ns.LocalizeText(s.priceClick == "ctrl" and "Shift-click to link it in chat, %s for its price window."
+        or "Shift-click to link it in chat, Ctrl-click to try it on, %s for its price window."):format(ns.LocalizeText(priceClick)), 0.6, 0.6, 0.6)
+    else
+      ns:TooltipAddLine("Shift-click to link it in chat, Ctrl-click to try it on.", 0.6, 0.6, 0.6)
+    end
     if r.kind == "item" and r.entry.mode == "craft" then
       local recipe = ns:RecipeFor(id)
       ns:TooltipAddLine(" ")
