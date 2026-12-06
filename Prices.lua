@@ -1900,7 +1900,7 @@ ns.EXTERNAL = {
   { name = "AHledger", fn = function(id) return ahledgerPrice(id, true) end, noCopy = true },
 }
 -- Prices that came from another addon (tooltips show them by name, not as our scans).
-ns.EXTERNAL_NAMES = { AHledger = true, Auctionator = true, TSM = true, Auctioneer = true }
+ns.EXTERNAL_NAMES = { AHledger = true, Auctionator = true, TSM = true, Auctioneer = true, ["starting price"] = true }
 
 function ns:ExternalSources()
   local found = {}
@@ -1937,6 +1937,12 @@ function ns:GetPrice(id)
     end
   end
   if rec and rec.m then return math.max(rec.a or rec.m, rec.m), "scan", rec.t, rec end
+  -- Never scanned here: the bundled starting price (Baseline.lua), dated when it was made,
+  -- so anything that needs a fresh price (shuffles, the sell suggestion) leaves it out.
+  if not rec and src == "auto" and ns.BaselinePrice then
+    local v, _, _, _, made = ns:BaselinePrice(id)
+    if v then return v, "starting price", made, nil end
+  end
   return nil, nil, rec and rec.t, rec
 end
 

@@ -60,8 +60,13 @@ end
 -- (owner's test, October 1: Simple Linen Pants showed 10,564% return, valued at the
 -- average of a few hopeful listings).
 local function ahSale(id, needListings)
-  local p, _, when, rec = ns:GetPrice(id)
+  local p, src, when, rec = ns:GetPrice(id)
   if not p then return end
+  -- A starting price (Baseline.lua) is the usual typical price: selling means its usual cheapest.
+  if src == "starting price" then
+    local _, low = ns:BaselinePrice(id)
+    if low and low < p then p = low end
+  end
   if needListings and rec and rec.q and rec.q < MIN_LISTED then return end
   -- A chain is what shuffles and list limits are worked out from: an old price there can
   -- mean overpaying on every unit (gold audit, November 9). maxAgeHours, as in GetPrice.

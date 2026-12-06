@@ -30,6 +30,8 @@ local PAGES = {
           help = "Shuffles and \"buy at or below\" keep this much below an item's worth." },
         { key = "chainUsualCap", label = "Disenchant and craft results at their usual price", kind = "check", after = function() recalc(); rework() end,
           help = "On: what a disenchant or a craft makes counts at no more than its usual price this week, so a buyout that pushes today's price up can't make buying look profitable; a real rise counts after a few days. Off: today's price counts straight away (sooner, but a spike can fool it). A drop always counts at once." },
+        { key = "startPrices", label = "Starting prices until my scans have some", kind = "check", after = function() recalc(); rework() end,
+          help = "Forever Ledger comes with a usual price for every item on each auction house, from Blizzard's auction data over the two weeks before this version. They're used only where your own scans have none yet (fewer than 3 days), marked starting price, so tooltips, values and Deals work from your first scan. Off: only your own scans and price addons." },
         { key = "actionSeconds", label = "Seconds per craft", kind = "number", suffix = "seconds", min = 1, max = 60,
           help = "Used for the rough profit per hour." },
         { key = "source", label = "Auction house prices from", kind = "choice", after = recalc, options = {

@@ -38,7 +38,7 @@ read_globals = {
   "ClearOverrideBindings", "CreateFrame", "EnumerateFrames", "date", "debugprofilestop", "debugstack", "geterrorhandler",
   "GetCoinTextureString", "GetCurrentKeyBoardFocus", "GetCursorInfo", "GetCursorPosition",
   "GetCVar", "GetLocale", "GetFileIDFromPath", "GetMoney", "GetMouseFoci", "GetMouseFocus",
-  "GetNormalizedRealmName", "GetRealmID", "GetRealmName", "GetRealZoneText",
+  "GetCurrentRegion", "GetCurrentRegionName", "GetNormalizedRealmName", "GetRealmID", "GetRealmName", "GetRealZoneText",
   "GetMinimapZoneText", "GetScreenWidth", "GetSubZoneText", "GetTime", "GetUnitName",
   "GetZoneText", "HandleModifiedItemClick", "HideUIPanel", "hooksecurefunc", "InCombatLockdown",
   "InviteUnit", "IsAltKeyDown", "IsControlKeyDown", "ITEM_QUALITY_COLORS", "BreakUpLargeNumbers", "IsInGroup", "IsInGuild", "IsInInstance", "IsInRaid",

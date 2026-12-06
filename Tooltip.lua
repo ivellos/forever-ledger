@@ -520,6 +520,9 @@ local function addLines(realTT, id, part, copyPrice)
   end
   local stats = on("tipPrice") and ns.PriceStats and ns:PriceStats(id, "month")
   local usual = stats and stats.points >= 3 and stats.usual or nil
+  -- Fewer than 3 days of our own: the bundled starting price (Baseline.lua), labelled so.
+  local startUsual = not usual and on("tipPrice") and ns.BaselinePrice and ns:BaselinePrice(id) or nil
+  usual = usual or startUsual
   local quote = on("tipWorth") and s.worthCraft ~= false and ns.CraftQuote and ns:CraftQuote(id, nil, usual or (own and rec.m) or nil)
   if quote and not (quote.who and quote.profit) then quote = nil end   -- (only what one of yours can make)
   lap("craft")
@@ -559,7 +562,7 @@ local function addLines(realTT, id, part, copyPrice)
         tt:Money(ns.LocalizeText("  Cheapest") .. age .. priceTag(rec.m, usual), rec.m, n, 0.85, 0.85, 0.85)
       elseif rec and rec.none then
         ns:AddTooltipDoubleLine(tt, "  Cheapest", ns.LocalizeText("none listed") .. " |cff999999" .. ns.Age(rec.t) .. "|r", 0.85, 0.85, 0.85, 0.7, 0.7, 0.7)
-      elseif price then
+      elseif price and src ~= "starting price" then   -- (a starting price shows as the usual price below)
         -- Another addon's price (AHledger's packaged copy can be weeks old: say so).
         local from = src or "?"
         if src == "AHledger" then
@@ -568,7 +571,9 @@ local function addLines(realTT, id, part, copyPrice)
         end
         tt:Money(ns.LocalizeText("  Price (%s)"):format(from) .. age, price, n, 0.85, 0.85, 0.85)
       end
-      if usual then
+      if startUsual then
+        tt:Money("  Usual, starting price", usual, n, 0.85, 0.85, 0.85)
+      elseif usual then
         tt:Money("  Usual this month", usual, n, 0.85, 0.85, 0.85)
       end
       -- Gear with random stats: the price of this exact version ("of the Eagle").

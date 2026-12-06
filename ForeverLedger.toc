@@ -18,6 +18,8 @@ Prices.lua
 Sweep.lua
 Quiet.lua
 History.lua
+BaselineData.lua
+Baseline.lua
 Inventory.lua
 Professions.lua
 RecipeBook.lua

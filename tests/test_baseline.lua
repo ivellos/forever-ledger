@@ -1,0 +1,96 @@
+-- Starting prices (Baseline.lua, issue #53): the bundled usual prices, read only where the
+-- player's own scans have nothing.
+local T = ...
+local ns = T.ns
+local ID, OTHER = 2589, 2592
+local KEY = "us|normal|Alliance"
+
+local function b36(n)
+  local d, s = "0123456789abcdefghijklmnopqrstuvwxyz", ""
+  repeat local r = n % 36; s = d:sub(r + 1, r + 1) .. s; n = math.floor(n / 36) until n == 0
+  return s
+end
+-- Linen Cloth (the first step is its ID): cheapest 10, typical 12, 300 listed; then Wool
+-- Cloth (a step of 3): typical left out (= cheapest 50), listed left out (none).
+local PACKED = ("%s.%s.%s.%s,%s.%s..,"):format(b36(ID), b36(10), b36(12), b36(300), b36(OTHER - ID), b36(50))
+
+local function withData(fn)
+  local oldData, oldMarket = ns.BASELINE_DATA, ns.BaselineMarket
+  ns.BASELINE_DATA = { made = 1789000000, markets = { [KEY] = { days = 14, d = PACKED } } }
+  ns.BaselineMarket = function() return KEY end
+  local ok, err = pcall(fn)
+  ns.BASELINE_DATA, ns.BaselineMarket = oldData, oldMarket
+  ns.db.settings.startPrices = true
+  if not ok then error(err, 0) end
+end
+
+T.test("Parse: steps, a typical left out, listed left out", function()
+  local p = ns.ParseBaseline(PACKED)
+  T.eq(p.n, 2)
+  T.eq(p.m[ID], 10); T.eq(p.a[ID], 12); T.eq(p.q[ID], 300)
+  T.eq(p.m[OTHER], 50); T.eq(p.a[OTHER], 50, "typical = cheapest"); T.eq(p.q[OTHER], 0)
+  T.eq(ns.ParseBaseline("").n, 0)
+  T.eq(ns.ParseBaseline(nil).n, 0)
+end)
+
+T.test("Realm type from the realm name", function()
+  T.eq(ns.BaselineRealmType("PvE"), "normal")
+  T.eq(ns.BaselineRealmType("PvP"), "pvp")
+  T.eq(ns.BaselineRealmType("RP-PvP"), "rppvp")
+  T.eq(ns.BaselineRealmType("RP"), "rp")
+  T.eq(ns.BaselineRealmType("Classic Beta PvE 2"), nil)
+  T.eq(ns.BaselineRealmType(nil), nil)
+  T.eq(ns.BaselineKey("us", "normal", "Alliance"), KEY)
+  T.eq(ns.BaselineKey(nil, "normal", "Alliance"), nil)
+end)
+
+T.test("Region from the game", function()
+  local old = GetCurrentRegion
+  GetCurrentRegion = function() return 3 end
+  T.eq(ns.BaselineRegion(), "eu")
+  GetCurrentRegion = function() return 2 end
+  T.eq(ns.BaselineRegion(), nil, "no data for Korea")
+  GetCurrentRegion = nil
+  T.eq(ns.BaselineRegion(), nil)
+  GetCurrentRegion = old
+end)
+
+T.test("A starting price: typical, cheapest, listed, days; off by setting", function()
+  T.resetDB()
+  withData(function()
+    local typical, cheapest, listed, days, made = ns:BaselinePrice(ID)
+    T.eq(typical, 12); T.eq(cheapest, 10); T.eq(listed, 300); T.eq(days, 14); T.eq(made, 1789000000)
+    T.eq(ns:BaselinePrice(99999), nil, "not listed anywhere")
+    T.eq(ns:BaselinePrice(ID, "eu|normal|Alliance"), nil, "another market")
+    ns.db.settings.startPrices = false
+    T.eq(ns:BaselinePrice(ID), nil, "turned off")
+  end)
+end)
+
+T.test("GetPrice: a starting price only when this market has no record", function()
+  T.resetDB()
+  withData(function()
+    local p, src, when = ns:GetPrice(ID)
+    T.eq(p, 12); T.eq(src, "starting price"); T.eq(when, 1789000000)
+    ns.db.prices[ns.MarketKey()] = { [ID] = { none = true, t = T.S.now } }
+    T.eq((ns:GetPrice(ID)), nil, "our scan saw none listed")
+    ns.db.prices[ns.MarketKey()] = { [ID] = { m = 20, t = 1 } }
+    T.eq((ns:GetPrice(ID)), 20, "our own (old) scan")
+    ns.db.prices[ns.MarketKey()] = {}
+    ns.db.settings.source = "own"
+    T.eq((ns:GetPrice(ID)), nil, "own scans only")
+  end)
+end)
+
+T.test("Deals: the starting price stands in for too few days of our own", function()
+  T.resetDB()
+  ns.db.settings.dealHistory = "local"
+  withData(function()
+    local usual, basis = ns:DealUsualPrice(ID)
+    T.eq(usual, 12); T.eq(basis, "starting")
+    local st = ns:BaselineStats(ID)
+    T.eq(st.usual, 12); T.eq(st.low, 10); T.eq(st.listed, 300); T.eq(st.points, 14); T.ok(st.starting)
+    ns.db.settings.startPrices = false
+    T.eq(ns:DealUsualPrice(ID), nil)
+  end)
+end)
