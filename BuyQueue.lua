@@ -1326,7 +1326,7 @@ ns:On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
     end
     local rec = (ns.db.prices[ns.MarketKey()] or {})[e.id]
     trace(("versions by name: %s; item level %s; full scan saw %s"):format(table.concat(seen, ", "),
-      tostring(select(4, ns.GetItemInfo(e.id))), rec and rec.sx or "none"))
+      tostring((select(4, ns.GetItemInfo(e.id)))), rec and rec.sx or "none"))   -- (no item info yet: nil, not nothing)
   end
   if #keys == 0 then
     -- A list without this item at all isn't the answer yet: the first one can be empty

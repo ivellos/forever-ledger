@@ -216,6 +216,11 @@ function ns:ReadRecipe(id, info)
 end
 
 local lastCapture = {}   -- [profName] = what the last capture saw (skill, recipes learned)
+-- [profName] = "rank:max:recipes" once two looks in a row saw the same: until the window opens
+-- again, a recipe is learned or one of those changes, a list update (one after every bag
+-- change) asks the game about no recipe (a player on Discord, December 7: the profession
+-- window used a lot of CPU with the auction house open).
+local settled = {}
 function ns:CaptureTradeSkill()
   local T = C_TradeSkillUI
   if not T or not ns.db then return end
@@ -239,6 +244,8 @@ function ns:CaptureTradeSkill()
 
   local ids = safe(T.GetAllRecipeIDs)
   if type(ids) ~= "table" or #ids == 0 then return end
+  local quick = ("%s:%s:%d"):format(tostring(rank), tostring(maxRank), #ids)
+  if settled[profName] == quick then return end
 
   local learned = {}
   for _, id in ipairs(ids) do
@@ -249,8 +256,9 @@ function ns:CaptureTradeSkill()
   -- and redrawing the window each time made the Deals tab stutter while crafting
   -- (/fl perf, October 3: 261 redraws in 7 minutes making Minor Wizard Oil).
   local sig = ("%s:%s:%s:%d"):format(profName, tostring(rank), tostring(maxRank), #learned)
-  if lastCapture[profName] == sig then return end
+  if lastCapture[profName] == sig then settled[profName] = quick; return end
   lastCapture[profName] = sig
+  settled[profName] = nil
 
   local c = ns:GetChar()
   local p = c.profs[profName] or { recipes = {} }
@@ -285,9 +293,11 @@ local function queueCapture()
     ns:CaptureTradeSkill()
   end)
 end
-ns:On("TRADE_SKILL_SHOW", queueCapture)
+local function captureAgain() settled = {}; queueCapture() end
+ns:On("TRADE_SKILL_SHOW", captureAgain)
 ns:On("TRADE_SKILL_LIST_UPDATE", queueCapture)
-ns:On("TRADE_SKILL_DATA_SOURCE_CHANGED", queueCapture)
+ns:On("TRADE_SKILL_DATA_SOURCE_CHANGED", captureAgain)
+ns:On("NEW_RECIPE_LEARNED", captureAgain)
 
 ---------------------------------------------------------------------------
 -- Which of your characters use each item

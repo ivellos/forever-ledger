@@ -8,7 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - Starting prices included: a usual price for every item on each Forever auction house, from Blizzard's own auction data over the two weeks before the release, so tooltips, values and Deals work from your first scan. Used only until your own scans have some; Settings, Global settings, Prices turns them off (GitHub #53).
 
+### Changed
+- Profession window: much less work while the auction house is being scanned, when the window opens and after every bag change. Prices on the recipes, the panel and the Most profit list now follow new prices every few seconds while it's open.
+
 ### Fixed
+- Profession window: nothing of ours is placed while another addon has the window open but hidden (Linked Inn's background reading).
+- Profession window: closing the panel in combat no longer leaves the side tabs away from the window.
 - `/fl api` shows the auction house's name in full, without breaking the line.
 
 ## [0.32.0] - 2026-12-05

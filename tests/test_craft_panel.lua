@@ -177,3 +177,74 @@ T.test("Profession window: each material's buy and make prices side by side", fu
   T.eq(q.mats[2].parts[1].qty, 4)
   T.eq(q.mats[2].parts[1].cost, 20)
 end)
+
+-- A player on Discord (December 7): a lot of CPU in the profession window with the auction
+-- house open. Every scanned price, whatever the item, made every number be worked out again.
+T.test("Profession window: numbers are kept during a scan, then follow the new prices", function()
+  fresh()
+  local C = ns._craftTest
+  local old = C_TradeSkillUI
+  C_TradeSkillUI = {
+    GetRecipeInfo = function() return { name = "Test Satchel", relativeDifficulty = 0, learned = true } end,
+    GetRecipeSchematic = function()
+      return { outputItemID = SACK, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+        { reagents = { { itemID = CLOTH } }, quantityRequired = 4 }, { reagents = { { itemID = THREAD } }, quantityRequired = 1 } } }
+    end,
+  }
+  local ok, err = pcall(function()
+    local first = C.quoteFor(990001)
+    T.eq(first.cost, 90)
+    for i = 1, 50 do ns:InvalidateItem(80000 + i) end   -- other items' prices, all in one moment
+    T.ok(C.quoteFor(990001) == first, "kept, not worked out again")
+    market()[CLOTH] = { m = 20, q = 100, t = time() }
+    ns:InvalidateItem(CLOTH)
+    T.eq(C.quoteFor(990001).cost, 90, "still the kept one a moment later")
+    S.now = S.now + C.PRICE_WAIT
+    T.eq(C.quoteFor(990001).cost, 130, "the new price after the wait")
+    S.now = S.now + 60
+    market()[CLOTH] = { m = 30, q = 100, t = time() }
+    ns:InvalidateItem(CLOTH)
+    T.eq(C.quoteFor(990001).cost, 170, "at once when nothing changed for a while")
+    local kept = C.quoteFor(990001)
+    C.forgetQuotes()
+    T.ok(C.quoteFor(990001) ~= kept, "a skill point or a new recipe: again at once")
+  end)
+  C_TradeSkillUI = old
+  if not ok then error(err, 0) end
+end)
+
+T.test("Profession window: a window another addon has hidden is left alone", function()
+  local function window(alpha, scale) return { GetAlpha = function() return alpha end, GetScale = function() return scale end } end
+  local hidden = ns._craftTest.concealed
+  T.eq(hidden(window(1, 1)), false)
+  T.eq(hidden(window(1, 0.6)), false, "a small window is still a window")
+  T.eq(hidden(window(0, 1)), true, "see-through")
+  T.eq(hidden(window(1, 0.01)), true, "shrunk to a dot")
+end)
+
+T.test("Recipe capture: a bag change asks the game about no recipe once two looks agree", function()
+  fresh()
+  local old, oldRefresh = C_TradeSkillUI, ns.RefreshUI
+  ns.RefreshUI = function() end
+  local asked, rank = 0, 100
+  C_TradeSkillUI = {
+    GetBaseProfessionInfo = function() return { professionName = "Testcraft", professionID = 999, skillLevel = rank, maxSkillLevel = 300 } end,
+    GetAllRecipeIDs = function() return { 990011, 990012 } end,
+    GetRecipeInfo = function() asked = asked + 1; return { name = "Test Satchel", relativeDifficulty = 0, learned = true } end,
+    GetRecipeSchematic = function() return { outputItemID = SACK, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {} } end,
+  }
+  local ok, err = pcall(function()
+    ns:CaptureTradeSkill()
+    ns:CaptureTradeSkill()
+    local before = asked
+    T.ok(before > 0)
+    ns:CaptureTradeSkill()
+    T.eq(asked, before, "nothing asked")
+    rank = 101
+    ns:CaptureTradeSkill()
+    T.ok(asked > before, "a skill point: looked at again")
+    T.eq(ns:GetChar().profs.Testcraft.rank, 101)
+  end)
+  C_TradeSkillUI, ns.RefreshUI = old, oldRefresh
+  if not ok then error(err, 0) end
+end)

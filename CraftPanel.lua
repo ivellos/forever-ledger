@@ -43,8 +43,7 @@ end
 -- with makeMats a recipe one of your characters knows. Your bags are left out: the quote
 -- is what the materials cost (what you have shows beside them).
 local function matSource(id, makeMats)
-  local s = ns:GoldSource(id)
-  local out = { ladder = s.ladder, vendor = s.vendor }
+  local out = { ladder = ns:GoldLadder(id), vendor = ns:GetVendorBuyPrice(id) }
   if makeMats and ns.RecipeFor then
     local r = ns:RecipeFor(id)
     if r and r.who and not r.classic and r.r and #r.r > 0 then
@@ -389,21 +388,42 @@ local function flagsNow()
   return tostring(bonusNow()) .. tostring(skillBonusNow())
 end
 
--- Quotes for the rows, kept until a price or a setting changes.
-local quotes, quoteStamp, quoteFlags = {}, nil, nil
+-- Any item's new price counts as a change, and a scan or the live watch makes many a second:
+-- the numbers were worked out again each time (a player on Discord, December 7: a lot of CPU
+-- with the auction house open). So after a change they're redone at once only when the last
+-- time was a while ago; during a scan every PRICE_WAIT seconds, and the Most profit list
+-- (every recipe of the profession) every LIST_WAIT.
+local PRICE_WAIT, LIST_WAIT = 5, 20
+local function valuesStamp() return ns.ValuesChanges and ns.ValuesChanges() or 0 end
+local function due(kept, at, wait)
+  return kept ~= valuesStamp() and (not at or GetTime() - at >= wait or GetTime() < at)
+end
+
+-- Quotes for the rows, kept until a setting changes or prices did (above).
+local quotes, quoteStamp, quoteAt, quoteFlags, quoteWith = {}, nil, nil, nil, nil
+local flagsAt, flagsKept
 local function quoteFor(recipeID)
-  local stamp = ns.ValuesChanges and ns.ValuesChanges() or 0
-  local flags = flagsNow()
-  if stamp ~= quoteStamp or flags ~= quoteFlags then quotes, quoteStamp, quoteFlags = {}, stamp, flags end
+  if flagsAt ~= GetTime() then flagsAt, flagsKept = GetTime(), flagsNow() end   -- (once a frame, not once a row)
+  if flagsKept ~= quoteFlags or due(quoteStamp, quoteAt, PRICE_WAIT) then
+    quotes, quoteStamp, quoteAt, quoteFlags, quoteWith = {}, valuesStamp(), GetTime(), flagsKept, quoteOpts()
+  end
   local q = quotes[recipeID]
   if q == nil then
     local rec = gameRecipe(recipeID)
-    q = rec and ns:RecipeQuote(rec, quoteOpts()) or false
+    q = rec and ns:RecipeQuote(rec, quoteWith) or false
     quotes[recipeID] = q
   end
   return q or nil
 end
-local function forgetQuotes() quotes = {} end
+local function forgetQuotes() quotes, flagsAt = {}, nil end
+
+-- Another addon can have the window open without showing it, see-through or shrunk to a dot,
+-- while it reads professions in the background (Linked Inn, December 7). Nothing of ours is
+-- placed or worked out then: positions read from it are wrong, and nobody sees it.
+local function concealed(pf)
+  return (pf.GetAlpha and (pf:GetAlpha() or 1) < 0.05) or (pf.GetScale and (pf:GetScale() or 1) < 0.05) or false
+end
+ns._craftTest = { quoteFor = quoteFor, forgetQuotes = forgetQuotes, concealed = concealed, PRICE_WAIT = PRICE_WAIT }   -- (tests)
 
 ---------------------------------------------------------------------------
 -- Profit on the game's recipe rows
@@ -480,6 +500,7 @@ local function safeDecorate(a, b, c)
   local frame, elementData = a, b
   if a == rowOwner then frame, elementData = b, c end
   if type(frame) ~= "table" or not frame.CreateFontString then return end
+  if ProfessionsFrame and concealed(ProfessionsFrame) then return end   -- (drawn once it's shown: watchWindow)
   local ok, err = pcall(decorate, frame, elementData)
   if not ok and not reported then
     reported = true
@@ -507,10 +528,10 @@ local function hookRows()
   end
 end
 
-local function redrawRows()
+local redrawRows = ns.Timed("Profession window: profit on the rows", function()
   local sb = hookedBox
   if sb and sb.ForEachFrame then pcall(sb.ForEachFrame, sb, safeDecorate) end
-end
+end)
 ns.RedrawCraftRows = redrawRows
 
 ---------------------------------------------------------------------------
@@ -519,7 +540,7 @@ ns.RedrawCraftRows = redrawRows
 local W = 360
 local panel
 local state = { view = "recipe", crafts = 1, target = "new", list = "known", onlyProfit = false }
-local shownID, shownStamp
+local shownID, shownStamp, shownFlags, shownAt
 
 -- The selected recipe in the game's window.
 local function selectedRecipeID()
@@ -637,6 +658,7 @@ local function priceReagents()
   end
 end
 local function safePriceReagents()
+  if ProfessionsFrame and concealed(ProfessionsFrame) then return end
   local ok, err = pcall(priceReagents)
   if not ok and not reported then
     reported = true
@@ -1158,7 +1180,7 @@ local function fillRecipe(v, recipeID)
 end
 
 -- Most profit: the open profession's recipes by profit.
-local listRows, listData, listRun = {}, nil, nil
+local listRows, listData, listRun, listFlags = {}, nil, nil, nil
 local function buildListView(f)
   local v = CreateFrame("Frame", nil, f)
   v:SetPoint("TOPLEFT", 0, -30)
@@ -1244,28 +1266,31 @@ local function drawList(v)
   end
 end
 
-local listStamp, listProf
-refreshList = function(force)
+local listStamp, listProf, listAt
+-- quiet: an update for new prices, with the list left as it is until the new one is ready.
+refreshList = function(force, quiet)
   local v = panel and panel.listView
   if not (v and v:IsShown()) then return end
   v.which:SetValue(state.list)
   v.only:SetChecked(state.onlyProfit)
   local prof = openProfession()
-  local stamp = (ns.ValuesChanges and ns.ValuesChanges() or 0) .. flagsNow() .. prof
+  local with = flagsNow() .. prof
+  local same = listData and listFlags == with
   listProf = prof
-  if not force and listData and listStamp == stamp then drawList(v); return end
+  if not force and same and not due(listStamp, listAt, LIST_WAIT) then drawList(v); return end
   if listRun and not listRun.stopped then ns.StopSlices(listRun) end
-  listStamp = stamp
-  v.status:SetText(ns.LocalizeText("Working out every recipe's profit..."))
+  listStamp, listFlags, listAt = valuesStamp(), with, GetTime()
+  if not (quiet and same) then v.status:SetText(ns.LocalizeText("Working out every recipe's profit...")) end
   local TS = C_TradeSkillUI
   local ids = TS and call(TS.GetAllRecipeIDs) or {}
   if ns.FreshValues then ns.FreshValues() end
+  local opts = quoteOpts()
   listRun = ns.RunInSlices("Profession window: most profit", function()
     local out = {}
     for _, id in ipairs(ids) do
       local rec = gameRecipe(id)
       if rec and rec.r and #rec.r > 0 then
-        local q = ns:RecipeQuote(rec, quoteOpts())
+        local q = ns:RecipeQuote(rec, opts)
         if q then out[#out + 1] = { rec = rec, q = q } end
       end
       ns.MaybeYield()
@@ -1320,6 +1345,7 @@ local function buildPanel()
     wait = wait - elapsed
     if wait > 0 then return end
     wait = 0.25
+    if concealed(ProfessionsFrame) then return end
     -- Another addon opened its panel (it may not find our slot to close us), or moved
     -- the tab strip back beside the window.
     local bar = _G.ProfessionsFrameTabSideBar
@@ -1328,7 +1354,8 @@ local function buildPanel()
       dockBar(f)
     end
     if state.view == "recipe" then refresh()
-    elseif listProf and listProf ~= openProfession() then refreshList(true) end
+    elseif listProf and listProf ~= openProfession() then refreshList(true)
+    elseif listData and (not listRun or listRun.stopped) and due(listStamp, listAt, LIST_WAIT) then refreshList(true, true) end
   end)
   f:SetScript("OnShow", function() shownID = nil; showView(state.view) end)
   return f
@@ -1413,9 +1440,11 @@ end
 -- aren't on the strip (Frank's screenshot: a book tab that covered ours) and the game's
 -- extras (the ? under the profession tabs). Each frame is checked in a pcall: some are
 -- forbidden to addons.
+-- Looked for among the window's own parts, the strip's and the screen's, which is where addons
+-- put such tabs. (Until December 7 every frame in the game was checked, up to 30,000, about
+-- ten times at each opening: slow with many addons.)
 local function columnFrames(left, right, top, bottom)
-  local found = {}
-  if not EnumerateFrames then return found end
+  local found, seen = {}, {}
   local function check(f)
     if f == tab or f == panel or f == ProfessionsFrame or not f:IsVisible() then return end
     local l, t, w, h = f:GetLeft(), f:GetTop(), f:GetWidth(), f:GetHeight()
@@ -1424,12 +1453,19 @@ local function columnFrames(left, right, top, bottom)
       found[#found + 1] = f
     end
   end
-  local f, n = EnumerateFrames(), 0
-  while f and n < 30000 do
-    n = n + 1
-    pcall(check, f)
-    f = EnumerateFrames(f)
+  local function children(parent, levels)
+    local ok, list = pcall(function() return { parent:GetChildren() } end)
+    for _, f in ipairs(ok and list or {}) do
+      if not seen[f] then
+        seen[f] = true
+        pcall(check, f)
+        if levels > 1 and f ~= panel and f ~= tab then children(f, levels - 1) end
+      end
+    end
   end
+  children(ProfessionsFrame, 2)
+  if _G.ProfessionsFrameTabSideBar then children(_G.ProfessionsFrameTabSideBar, 2) end
+  if UIParent then children(UIParent, 1) end
   return found
 end
 
@@ -1743,7 +1779,7 @@ openPanel = function(byHand)
   if panel:IsShown() then showView(state.view) else panel:Show() end
   dockBar(panel)
   placeTab(bar)   -- at the panel's edge: straight under the strip's tabs
-  C_Timer.After(0.5, function() if panel and panel:IsShown() then coverOthers() end end)
+  C_Timer.After(0.5, function() if panel and panel:IsShown() and not concealed(ProfessionsFrame) then coverOthers() end end)
   setChecked(true)
 end
 
@@ -1807,21 +1843,50 @@ local function buildTab()
   end)
 end
 
-refresh = function(force)
-  if not (panel and panel:IsShown() and state.view == "recipe") then return end
-  local id = shownRecipeID()
-  local stamp = (ns.ValuesChanges and ns.ValuesChanges() or 0) .. flagsNow()
-  if not force and id == shownID and stamp == shownStamp then return end
-  shownID, shownStamp = id, stamp
+local fill = ns.Timed("Profession window: the recipe's panel", function(id)
   fillRecipe(panel.recipeView, id)
   safePriceReagents()
+end)
+refresh = function(force)
+  if not (panel and panel:IsShown() and state.view == "recipe") then return end
+  local id, flags = shownRecipeID(), flagsNow()
+  if not force and id == shownID and flags == shownFlags and not due(shownStamp, shownAt, PRICE_WAIT) then return end
+  shownID, shownFlags, shownStamp, shownAt = id, flags, valuesStamp(), GetTime()
+  fill(id)
 end
+
+-- While the window is open: new prices on the rows and the game's materials, whether or not
+-- the panel shows, and the whole set-up once a window another addon had hidden is shown.
+local watcher, setUpLater
+local function watchWindow()
+  if watcher then return end
+  watcher = CreateFrame("Frame", nil, ProfessionsFrame)
+  local wait = 0
+  watcher:SetScript("OnUpdate", function(_, elapsed)
+    wait = wait - elapsed
+    if wait > 0 then return end
+    wait = 1
+    if concealed(ProfessionsFrame) then setUpLater = true; return end
+    if setUpLater then
+      setUpLater = nil
+      ns:RefreshCraftPanel()
+      redrawRows(); safePriceReagents()
+    elseif (setting("craftRows", true) or setting("craftReagents", true)) and due(quoteStamp, quoteAt, PRICE_WAIT) then
+      redrawRows(); safePriceReagents()
+    end
+  end)
+end
+
+local settleToken
 
 function ns:RefreshCraftPanel()
   local pf = ProfessionsFrame
   if not (pf and ns.db) then return end
   if not panel then panel = buildPanel(); buildTab() end
+  watchWindow()
   if not pf:IsShown() then return end
+  if concealed(pf) then setUpLater = true; return end
+  setUpLater = nil
   local bar = sideBar()
   if tab:GetParent() ~= bar then tab:SetParent(bar); tab:SetFrameLevel(pf:GetFrameLevel() + 10) end
   adoptGameTabs(bar)
@@ -1837,9 +1902,13 @@ function ns:RefreshCraftPanel()
   else
     panel:Hide(); setChecked(false)
   end
-  -- Other addons may add their tab a moment later: our tab goes under theirs.
+  -- Other addons may add their tab a moment later: our tab goes under theirs. (The window
+  -- showing and the profession opening both come here: only the last one's looks count.)
+  local token = {}
+  settleToken = token
   for _, wait in ipairs({ 0.5, 2 }) do
     C_Timer.After(wait, function()
+      if settleToken ~= token or concealed(pf) then return end
       if tab and pf:IsShown() then placeTab(sideBar()) end
       if panel and panel:IsShown() then coverOthers() end   -- their tabs may show after ours
     end)
@@ -1851,6 +1920,24 @@ local function setup()
   hookRows()
   hookReagents()
   ns:RefreshCraftPanel()
+end
+
+-- The window's size and where its search box and Create All button are, for /fl api (Frank,
+-- December 7: now and then both are far too wide until a /reload).
+local function windowShape()
+  local pf = ProfessionsFrame
+  if not pf then return "not loaded" end
+  local function rect(f)
+    if not f then return "none" end
+    local ok, t = pcall(function()
+      return ("%dx%d at %d,%d%s"):format(f:GetWidth() or 0, f:GetHeight() or 0, f:GetLeft() or -1, f:GetTop() or -1, f:IsVisible() and "" or " hidden")
+    end)
+    return ok and t or "?"
+  end
+  local page = pf.CraftingPage or {}
+  return ("window %s, scale %.2f, alpha %.2f; list %s; search %s; small search %s; Create All %s; Create %s; recipe %s"):format(rect(pf),
+    pf:GetScale() or 0, pf:GetAlpha() or 0, rect(page.RecipeList), rect(page.RecipeList and page.RecipeList.SearchBox),
+    rect(page.MinimizedSearchBox), rect(page.CreateAllButton), rect(page.CreateButton), rect(page.SchematicForm))
 end
 
 -- What /fl api says about the profession window: which parts we found.
@@ -1868,26 +1955,52 @@ function ns.CraftPanelReport()
     for i, t in pairs(bar.Tabs or {}) do if t ~= tab then others = others + 1 end end
     strip = ("our slot %s, open %s, game tabs in it %d, other addons %d; coin %s, look %s, panel at %s; also beside the window: %s; coin's last moves (seconds): %s"):format(tostring(tabSlot), tostring(bar.selTab), moved, others, tostring(tab and tab.where), tostring(tab and tab.dressNote), tostring(panel and panel.covered), strayNames(bar), #coinMoves > 0 and table.concat(coinMoves, ", ") or "none")
   end
-  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s"):format(
+  return ("window %s, recipe rows %s, selected recipe %s, select from our list %s, material prices %s, open profession %s, tab strip: %s; shape: %s"):format(
     ProfessionsFrame and "yes" or "no", hookedBox and "yes" or (list and list.ScrollBox and "found, not hooked" or "no"),
-    selectedRecipeID() and "yes" or "no", listSelect, reagentsFound and "yes" or (hookedForm and "not seen yet" or "no"), openProfession(), strip)
+    selectedRecipeID() and "yes" or "no", listSelect, reagentsFound and "yes" or (hookedForm and "not seen yet" or "no"), openProfession(), strip, windowShape())
 end
 
 ns:On("TRADE_SKILL_SHOW", function() C_Timer.After(0, setup) end)
 ns:On("ADDON_LOADED", function(name) if name == "Blizzard_Professions" then C_Timer.After(0, setup) end end)
--- A craft, a new recipe or a skill point: colors and what's learned change.
-local pending = false
-ns:On("TRADE_SKILL_LIST_UPDATE", function()
+-- Loaded before us by another addon: that event has passed (Codex review, December 2).
+ns:OnReady(function() if ProfessionsFrame then C_Timer.After(0, setup) end end)
+-- A new recipe or a skill point: colors and what's learned change. The game sends the same
+-- update after every bag change (a craft, an auction bought or collected), when only how many
+-- you have does: then just the panel's recipe is filled in again.
+local pending, learnedNew, lastSkill = false, false, nil
+local function skillNow()
+  local TS = C_TradeSkillUI
+  local base = TS and call(TS.GetBaseProfessionInfo)
+  if type(base) ~= "table" then return "?" end
+  return ("%s:%s:%s"):format(tostring(base.professionID), tostring(base.skillLevel), tostring(base.maxSkillLevel))
+end
+local function listUpdated()
   if pending or not panel then return end
   pending = true
   C_Timer.After(0.5, function()
     pending = false
-    forgetQuotes()
-    redrawRows()
-    safePriceReagents()
-    if panel:IsShown() then
-      shownID = nil
-      if state.view == "list" then listData = nil; refreshList(true) else refresh(true) end
+    local pf = ProfessionsFrame
+    if not pf:IsShown() or concealed(pf) then return end
+    local skill = skillNow()
+    if learnedNew or skill ~= lastSkill then
+      learnedNew, lastSkill = false, skill
+      forgetQuotes()
+      listData = nil
+      redrawRows()
+      safePriceReagents()
+      if panel:IsShown() and state.view == "list" then refreshList(true) end
     end
+    refresh(true)
   end)
+end
+ns:On("TRADE_SKILL_LIST_UPDATE", listUpdated)
+ns:On("NEW_RECIPE_LEARNED", function() learnedNew = true; listUpdated() end)
+-- Closed in combat, the tab strip couldn't move back beside the window (Codex review,
+-- November 30): done as the fight ends.
+ns:On("PLAYER_REGEN_ENABLED", function()
+  local pf, bar = ProfessionsFrame, _G.ProfessionsFrameTabSideBar
+  if not (pf and bar and panel and tab) then return end
+  local _, rel = bar:GetPoint(1)
+  if rel == panel and not panel:IsShown() then dockBar(pf) end
+  if pf:IsShown() and not concealed(pf) then adoptGameTabs(bar); placeTab(bar) end
 end)
