@@ -149,9 +149,16 @@ local function buildQueue()
 
   if view() == "flips" then
     local list = {}
-    for id in pairs(market) do
+    for id, rec in pairs(market) do
+      -- Nothing listed, or not under what a vendor pays (most items): passed over without the
+      -- full look, which over 9,000 items took 61 ms (Frank's /fl perf, December 7).
+      local look = rec.m and not rec.none
+      if look and not ns:IsWatched(id) then
+        local sell = ns.KnownSell(id)
+        look = not (sell and sell <= rec.m)
+      end
       -- Watched items (Watched.lua) join the flips at your price.
-      local f = ns:FlipOrWatched(id)
+      local f = look and ns:FlipOrWatched(id) or nil
       if f and checkedFlips[id] and (f.t or 0) <= checkedFlips[id] then f = nil end
       if f then
         -- Seen a while ago (you were away from the auction house): may well be gone. Shown

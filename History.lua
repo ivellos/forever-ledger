@@ -1030,6 +1030,39 @@ local function dropOld(s, cutoff, onDrop)
   return s
 end
 
+-- Where a history string's last entry starts. Looked for near the end only: a week of hours
+-- was searched from the front several times an item, 7,000 items a full scan (4 seconds of
+-- saving in Frank's /fl perf, December 7).
+local LAST_WITHIN = 100
+local function lastAt(s)
+  local from = math.max(#s - LAST_WITHIN, 0)
+  local at = s:sub(from + 1):match(".*|()")
+  if at then return from + at end
+  return from > 0 and s:match(".*|()") or 1
+end
+-- The string with `entry` at its end, in place of the last one (at = where that starts) or
+-- after it (at = nil), without the entries at the front whose first number is <= cutoff
+-- (each handed to onDrop). Made in one go, not a copy of the whole string per step
+-- (97 MB of leftovers from saving that scan).
+local function putLast(s, at, entry, cutoff, onDrop)
+  local stop = at and at - 1 or #s   -- (what stays ends here; with its "|" when replacing)
+  local start = 1
+  while start <= stop do
+    local first = s:match("^(%d+):", start)
+    if not first or tonumber(first) > cutoff then break end
+    if onDrop then
+      local a, b = s:match("^%d+:(%d+):(%d+)", start)
+      if not a then break end
+      onDrop(tonumber(first), tonumber(a), tonumber(b))
+    end
+    start = (s:find("|", start, true) or stop) + 1
+  end
+  if start > stop then return entry end
+  if start > 1 or at then s = s:sub(start, stop) end
+  return at and s .. entry or s .. "|" .. entry
+end
+ns._historyTest = { lastAt = lastAt, putLast = putLast }   -- (tests)
+
 -- A finished day adds to the all-time figures.
 -- (ns.ReadAllTime, Core.lua, also reads a value an earlier realm move joined: gold audit G9.)
 local function addAllTime(id, cheapest, typical, key)
@@ -1060,16 +1093,10 @@ end
 local function recordListed(id, d, listed, key)
   local qty = marketTable("historyQty", key)
   local s = qty[id] or ""
-  local lastDay, lastQ = s:match("(%d+):(%d+)$")
-  if tonumber(lastDay) == d then
-    listed = math.max(listed, tonumber(lastQ))
-    s = s:gsub("[^|]*$", "")
-  elseif s ~= "" then
-    s = s .. "|"
-  end
-  s = s .. ("%.0f:%.0f"):format(d, listed)
-  while s:find("|", 1, true) and tonumber(s:match("^(%d+)")) <= d - COUNT_DAYS do s = s:gsub("^[^|]*|", "") end
-  qty[id] = s
+  local at = lastAt(s)
+  local lastDay, lastQ = s:match("^(%d+):(%d+)$", at)
+  if tonumber(lastDay) == d then listed = math.max(listed, tonumber(lastQ)) else at = nil end
+  qty[id] = putLast(s, at, ("%.0f:%.0f"):format(d, listed), d - COUNT_DAYS)
 end
 
 -- Hour by hour for the last week (Frank, November 24: a day's graph hour by hour, and a
@@ -1119,16 +1146,16 @@ local function recordHour(id, cheapest, typical, listed, key)
   local hourly = marketTable("historyHourly", key)
   local h = thisHour()
   local s = hourly[id] or ""
-  local lastH, lastMin, _, lastQ = s:match("(%d+):(%d+):(%d+):(%d+)$")
+  local at = lastAt(s)
+  local lastH, lastMin, _, lastQ = s:match("^(%d+):(%d+):(%d+):(%d+)$", at)
   if tonumber(lastH) == h then
     cheapest = math.min(cheapest, tonumber(lastMin))
     listed = math.max(listed or 0, tonumber(lastQ))
-    s = s:gsub("[^|]*$", "")
-  elseif s ~= "" then
-    s = s .. "|"
+  else
+    at = nil
   end
-  s = s .. ("%.0f:%.0f:%.0f:%.0f"):format(h, cheapest, typical, listed or 0)
-  hourly[id] = dropOld(s, h - HOURLY_PRICE_HOURS, function(old, m) foldHour(id, old, m, key) end)
+  hourly[id] = putLast(s, at, ("%.0f:%.0f:%.0f:%.0f"):format(h, cheapest, typical, listed or 0),
+    h - HOURLY_PRICE_HOURS, function(old, m) foldHour(id, old, m, key) end)
 end
 
 -- key: the market (nil = the one you're at): prices from a sync partner name theirs.
@@ -1140,18 +1167,18 @@ function ns:RecordPriceHistory(id, cheapest, typical, listed, key)
   local d = today()
   if listed then recordListed(id, d, listed, key) end
   local s = hist[id] or ""
-  local lastDay, lastMin, lastTyp = s:match("(%d+):(%d+):(%d+)$")
+  local at = lastAt(s)
+  local lastDay, lastMin, lastTyp = s:match("^(%d+):(%d+):(%d+)$", at)
   lastDay = tonumber(lastDay)
   if lastDay == d then
     cheapest = math.min(cheapest, tonumber(lastMin))
-    s = s:gsub("[^|]*$", "")
   else
     -- The previous day is finished.
     if lastDay then addAllTime(id, tonumber(lastMin), tonumber(lastTyp), key) end
-    if s ~= "" then s = s .. "|" end
+    at = nil
   end
-  s = s .. ("%.0f:%.0f:%.0f"):format(d, cheapest, typical)
-  hist[id] = dropOld(s, d - KEEP_DAYS, function(day, m, a) addWeek(id, day, m, a, key) end)
+  hist[id] = putLast(s, at, ("%.0f:%.0f:%.0f"):format(d, cheapest, typical), d - KEEP_DAYS,
+    function(day, m, a) addWeek(id, day, m, a, key) end)
 end
 
 -- A sync partner's prices from today go into history a few milliseconds a frame
@@ -1581,15 +1608,15 @@ function ns:RecordVersionHistory(id, bySuffix)
   for suffix, v in pairs(bySuffix) do
     local cheapest, listed = v.m, v.q or 0
     local s = hist[suffix] or ""
-    local lastDay, lastMin, lastQ = s:match("(%d+):(%d+):(%d+)$")
+    local at = lastAt(s)
+    local lastDay, lastMin, lastQ = s:match("^(%d+):(%d+):(%d+)$", at)
     if tonumber(lastDay) == d then
       cheapest, listed = math.min(cheapest, tonumber(lastMin)), math.max(listed, tonumber(lastQ))
-      s = s:gsub("[^|]*$", "")
-    elseif s ~= "" then
-      s = s .. "|"
+    else
+      at = nil
     end
-    s = s .. ("%.0f:%.0f:%.0f"):format(d, cheapest, listed)
-    hist[suffix] = dropOld(s, d - KEEP_DAYS, function(day, m, q) addVersionWeek(id, suffix, day, m, q) end)
+    hist[suffix] = putLast(s, at, ("%.0f:%.0f:%.0f"):format(d, cheapest, listed), d - KEEP_DAYS,
+      function(day, m, q) addVersionWeek(id, suffix, day, m, q) end)
   end
 end
 
@@ -1983,16 +2010,14 @@ function ns:RecordSold(id, gone, minutes, close, expired)
   local s = sold[id] or ""
   local closeMin = close and minutes or 0
   expired = expired or 0
-  local lastDay, lastGone, lastMin, lastClose, lastExpired = soldEntry(s:match("[^|]*$"))
+  local at = lastAt(s)
+  local lastDay, lastGone, lastMin, lastClose, lastExpired = soldEntry(s:sub(at))
   if lastDay == d then
     gone, minutes, closeMin, expired = gone + lastGone, minutes + lastMin, closeMin + lastClose, expired + lastExpired
-    s = s:gsub("[^|]*$", "")
-  elseif s ~= "" then
-    s = s .. "|"
+  else
+    at = nil
   end
-  s = s .. ("%.0f:%.0f:%.0f:%.0f:%.0f"):format(d, gone, minutes, closeMin, expired)
-  while s:find("|", 1, true) and tonumber(s:match("^(%d+)")) <= d - COUNT_DAYS do s = s:gsub("^[^|]*|", "") end
-  sold[id] = s
+  sold[id] = putLast(s, at, ("%.0f:%.0f:%.0f:%.0f:%.0f"):format(d, gone, minutes, closeMin, expired), d - COUNT_DAYS)
 end
 
 -- Units gone between scans, minutes of scans behind it, and the minutes from close
@@ -2048,7 +2073,7 @@ local function speedKind(id) return ns:ItemKind(id) end
 -- Worked out once per item until the next full scan (or day): the Deals tab and deal
 -- check ask for hundreds of items at a time (/fl perf, October 3: up to 0.28 s).
 local speedCache, speedDay, speedMarket = {}, nil, nil
-function ns:ForgetSellSpeeds() speedCache = {} end
+function ns:ForgetSellSpeeds() if next(speedCache) then speedCache = {} end end
 
 -- Returns nil and the minutes of scans so far when there isn't enough yet; otherwise
 -- { key, label, color, perDay, listed, hours, kind }.

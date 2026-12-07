@@ -127,6 +127,12 @@ local function getItemInfo(id)
   return keep(rawGetItemInfo(id))
 end
 ns.GetItemInfo = getItemInfo
+-- The vendor price the game gave for an item already read this session, else nil: for a
+-- quick look at thousands of items (the Buy queue's flips).
+function ns.KnownSell(id)
+  local hit = infoCache[id]
+  return hit and hit[11]
+end
 -- (Registered before the handlers below, which read the item as it arrives.)
 ns:On("GET_ITEM_INFO_RECEIVED", function(id, success)
   if not id then return end
@@ -723,6 +729,8 @@ function ns.TypicalPrice(units)
   return math.floor(total / math.max(qty, 1) + 0.5)
 end
 
+local function byUnitPrice(a, b) return a[1] < b[1] end
+local levelPrice, levelCount = {}, {}   -- (the ladder being built, used again for each item)
 -- units: list of { unitPrice, quantity }
 -- liveSince (full scans): when the scan was asked for, on the GetTime clock. An item whose
 -- price changed from a live look since then keeps it; the scan adds only its versions
@@ -740,24 +748,27 @@ local function record(id, units, src, liveSince)
     if ns.CheckFlip then pcall(ns.CheckFlip, ns, id) end   -- forgets a flip that sold out
     return
   end
-  table.sort(units, function(a, b) return a[1] < b[1] end)
+  table.sort(units, byUnitPrice)
   local listed = 0
   for _, u in ipairs(units) do listed = listed + u[2] end
   -- Price ladder: how many are listed at or below each of the cheapest price levels,
   -- as "price:count,price:count" (count is running total). Lets "runs" count only
   -- listings cheap enough to be worth buying.
-  local ladder, cum, lastPrice = {}, 0, nil
+  -- (Written once each level is whole: an item with thousands of listings at one price
+  -- made as many strings. Frank's /fl perf, December 7: 97 MB of leftovers a full scan.)
+  local ladder, levels, cum = {}, 0, 0
   for _, u in ipairs(units) do
     cum = cum + u[2]
-    if u[1] == lastPrice then
-      ladder[#ladder] = math.floor(u[1]) .. ":" .. cum
-    elseif #ladder < LADDER_LEVELS then
-      ladder[#ladder + 1] = math.floor(u[1]) .. ":" .. cum
-      lastPrice = u[1]
+    if levels > 0 and u[1] == levelPrice[levels] then
+      levelCount[levels] = cum
+    elseif levels < LADDER_LEVELS then
+      levels = levels + 1
+      levelPrice[levels], levelCount[levels] = u[1], cum
     else
       break
     end
   end
+  for i = 1, levels do ladder[i] = math.floor(levelPrice[i]) .. ":" .. levelCount[i] end
   -- Versions of gear with random stats: "suffix:cheapest:listed;..." (full scans only).
   local bySuffix, sx = {}, {}
   for _, u in ipairs(units) do
@@ -826,32 +837,23 @@ ns.RecordPrice = record
 local SOLD_MAX_GAP = 12 * 3600   -- scans further apart than this aren't compared
 -- The least time a listing in each band still had left.
 local MIN_LEFT = { [1] = 0, [2] = 30 * 60, [3] = 2 * 3600, [4] = 12 * 3600 }
-local lastSnap   -- { t, market, items = { [id] = { ["price:amount"] = "bands", ... } } }
 
--- Saved as items[id] = "price:amount:bands;..." (bands: one digit per listing).
-local function loadSnap()
-  local s = ns.db.soldSnap
-  if not (s and s.t and s.items and s.v == 2) then return end
-  local items = {}
-  for id, v in pairs(s.items) do
-    local g = {}
-    for p, q, b in v:gmatch("(%d+):(%d+):(%d+)") do g[p .. ":" .. q] = b end
-    items[id] = g
-  end
-  return { t = s.t, market = s.market, items = items }
+-- Saved as items[id] = "price:amount:bands;..." (bands: one digit per listing), and kept
+-- that way: each item is read when its turn comes. Every item's used to be turned into
+-- tables and back within one frame, the last of a full scan (105 ms in Frank's /fl perf,
+-- December 7), and the tables stayed in memory until the next.
+local function readListings(s)
+  local g = {}
+  for key, b in s:gmatch("(%d+:%d+):(%d+)") do g[key] = b end
+  return g
+end
+local function writeListings(g)
+  local parts = {}
+  for key, bands in pairs(g) do parts[#parts + 1] = key .. ":" .. bands end
+  return table.concat(parts, ";")
 end
 
-local function saveSnap(snap)
-  local items = {}
-  for id, g in pairs(snap.items) do
-    local parts = {}
-    for key, bands in pairs(g) do parts[#parts + 1] = key .. ":" .. bands end
-    if #parts > 0 then items[id] = table.concat(parts, ";") end
-  end
-  ns.db.soldSnap = { v = 2, t = snap.t, market = snap.market, items = items }
-end
-
--- One item's listings as { ["price:amount"] = "bands" }.
+-- One item's listings as { ["price:amount"] = "bands" }, from a scan.
 local function groupListings(units)
   local g = {}
   for _, u in ipairs(units) do
@@ -925,10 +927,11 @@ end
 -- Collects one full scan's listings and compares them with the previous full scan.
 local function soldTracker()
   local now, market = time(), ns.MarketKey()
-  local prev = lastSnap or loadSnap()
+  local prev = ns.db.soldSnap
+  if not (prev and prev.t and prev.items and prev.v == 2) then prev = nil end
   local gap = prev and now - prev.t or 0
   local compare = prev and prev.market == market and gap >= 60 and gap <= SOLD_MAX_GAP
-  local snap = { t = now, market = market, items = {} }
+  local snap = { v = 2, t = now, market = market, items = {} }
   local seen, top = {}, {}
   local totGone, totMaybe, totReposted = 0, 0, 0
   local t = {}
@@ -941,8 +944,23 @@ local function soldTracker()
   function t.add(id, units)
     seen[id] = true
     local g = groupListings(units)
-    snap.items[id] = g
-    if compare and prev.items[id] then note(id, prev.items[id], g) end
+    snap.items[id] = writeListings(g)
+    if compare and prev.items[id] then note(id, readListings(prev.items[id]), g) end
+  end
+  -- Items with nothing listed now, until `full()` says this frame has had enough: false
+  -- then, to be called again. True once all are done.
+  local at
+  function t.rest(full)
+    if not compare then return true end
+    while true do
+      local id, before = next(prev.items, at)
+      if id == nil then return true end
+      at = id
+      if not seen[id] then
+        note(id, readListings(before), nil)
+        if full() then return false end
+      end
+    end
   end
   function t.finish()
     -- Why there was nothing to compare with, for checking (/fl debug).
@@ -959,10 +977,6 @@ local function soldTracker()
       while #log > 30 do table.remove(log, 1) end
     end
     if compare then
-      -- Items with nothing listed now.
-      for id, before in pairs(prev.items) do
-        if not seen[id] then note(id, before, nil) end
-      end
       -- Also kept in saved data (last 30 lines), since busy chat scrolls them away:
       -- /fl sellcheck prints them.
       local log = ns.db.sellCheckLog or {}
@@ -979,8 +993,7 @@ local function soldTracker()
         line(("  %s: %d bought"):format(ns.ItemName(top[i][1]) or top[i][1], top[i][2]))
       end
     end
-    lastSnap = snap
-    saveSnap(snap)
+    ns.db.soldSnap = snap   -- (only now, so a scan cut short leaves the last one)
   end
   return t
 end
@@ -1395,6 +1408,11 @@ local SAVE_MS = 10
 local function msNow() return debugprofilestop and debugprofilestop() or GetTime() * 1000 end
 ns:On("REPLICATE_ITEM_LIST_UPDATE", function()
   local mine = Scan.active and Scan.full
+  -- (First, before anything is made: the game sends this again and again while the scan is
+  -- read, 101,668 times for one scan in Frank's /fl perf, December 7.)
+  if readingFull and GetTime() - lastFullRead < 120 then return end   -- (unstick after an error)
+  -- Another addon's scan: once per scan (ignore repeat events for a minute).
+  if not mine and GetTime() - lastFullRead < 60 then return end
   -- Still our scan, not stopped since (closing the auction house, /fl stop, Pause) with
   -- another started in its place: reading and saving take a few seconds, and the scan
   -- state, its progress line and Live watch's next pass are the new scan's then
@@ -1404,9 +1422,6 @@ ns:On("REPLICATE_ITEM_LIST_UPDATE", function()
   local function showProgress(done, total)
     if stillOurs() or not Scan.active then ns:UpdateScanStatus(done, total) end
   end
-  if readingFull and GetTime() - lastFullRead < 120 then return end   -- (unstick after an error)
-  -- Another addon's scan: once per scan (ignore repeat events for a minute).
-  if not mine and GetTime() - lastFullRead < 60 then return end
   readingFull, lastFullRead = true, GetTime()
   if mine then Scan.full = false end
   -- How long after our last unanswered request it arrived, taken now: reading a big scan
@@ -1464,11 +1479,14 @@ ns:On("REPLICATE_ITEM_LIST_UPDATE", function()
     end
     return suffix
   end
-  -- Timed for /fl perf: each part of 2,000 listings, and the last, which saves them all.
+  -- Timed for /fl perf. SAVE_MS of reading a frame, at most 2,000 listings: 2,000 whatever
+  -- they took was 21 ms on average and 45 at most (Frank's /fl perf, December 7).
   local chunk
   chunk = ns.Timed("Full scan: reading", function()
+    local from, first = msNow(), i
     local stop = math.min(i + 2000, n)
-    for idx = i, stop - 1 do
+    for idx = first, stop - 1 do
+      if idx > first and (idx - first) % 100 == 0 and msNow() - from >= SAVE_MS then stop = idx; break end
       local _, _, count, _, _, _, _, minBid, _, buyout, bidAmount, _, _, owner, ownerFull, _, itemID = C_AuctionHouse.GetReplicateItemInfo(idx)
       -- A bid that has reached the buyout: Buy is refused (BuyQueue.lua ns.BidAtBuyout), so
       -- it's left out like a listing with no buyout, not saved as a price or a flip.
@@ -1505,7 +1523,7 @@ ns:On("REPLICATE_ITEM_LIST_UPDATE", function()
       local sold = soldTracker()
       local savingFrom = GetTime()
       -- Once every item is saved.
-      local function done()
+      local done = ns.Timed("Full scan: finishing", function()
         sold.finish()
         ns:Debug(("Full scan: %d items no longer listed."):format(markGone(seen, unread, n, since, liveSince)))
         wipe(liveAt)   -- (older than any full scan still to come)
@@ -1552,7 +1570,7 @@ ns:On("REPLICATE_ITEM_LIST_UPDATE", function()
         if ns.SyncSoon then ns:SyncSoon() end
         ns:RefreshUI()
         if ours and ns.FlipWatchNext then ns.FlipWatchNext() end
-      end
+      end)
       -- Saving every item at once froze the game for 1.4 seconds at the end of each full
       -- scan (owner's /fl perf, November 11, 5,300 items): SAVE_MS of it a frame instead. The
       -- market stays this scan's meanwhile (readingFull), and a price looked up or bought
@@ -1576,11 +1594,17 @@ ns:On("REPLICATE_ITEM_LIST_UPDATE", function()
           local has = false
           for _, u in ipairs(units) do if u[3] then versions = versions + 1; has = true end end
           if has then gearWith = gearWith + 1 end
+          byItem[id] = nil   -- (done with: cleared up bit by bit, not all at the end)
           if msNow() - from >= SAVE_MS then break end
         end
-        if k < #ids then C_Timer.After(0, save) else done() end
+        -- Then the items that sold out, and the end in a frame of its own when this one has
+        -- had enough (Frank's /fl perf, December 7: 105 ms in the last one).
+        local function full() return msNow() - from >= SAVE_MS end
+        if k < #ids or not sold.rest(full) then C_Timer.After(0, save)
+        elseif full() then C_Timer.After(0, done)
+        else done() end
       end)
-      save()
+      if msNow() - from >= SAVE_MS then C_Timer.After(0, save) else save() end
     end
   end)
   chunk()

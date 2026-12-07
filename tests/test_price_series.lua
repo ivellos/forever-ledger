@@ -404,3 +404,37 @@ T.test("Price window: days before hour by hour saving show their day's point", f
   pts = ns.PriceHourPoints({}, { { day = d0, cheapest = 80, typical = 85 } }, ns.PriceHourAxis("today", now), select(2, ns.PriceHourAxis("today", now)), now)
   T.eq(#pts, 1); T.eq(pts[1].at, now)
 end)
+
+-- Frank's /fl perf, December 7: the same result as the old way (a step at a time), in one go.
+T.test("Price history: an entry put at the end, and old ones off the front", function()
+  local H = ns._historyTest
+  local function slow(s, replace, entry, cutoff, dropped)
+    if replace then s = s:gsub("[^|]*$", "") elseif s ~= "" then s = s .. "|" end
+    s = s .. entry
+    while s:find("|", 1, true) do
+      local f, a, b = s:match("^(%d+):(%d+):(%d+)")
+      if not f or tonumber(f) > cutoff then break end
+      dropped[#dropped + 1] = f .. ":" .. a .. ":" .. b
+      s = s:gsub("^[^|]*|", "")
+    end
+    return s
+  end
+  for _, n in ipairs({ 0, 1, 2, 5, 40, 168 }) do
+    local parts = {}
+    for i = 1, n do parts[i] = (1000 + i) .. ":" .. (i * 7) .. ":" .. (i * 9) end
+    local s = table.concat(parts, "|")
+    T.eq(s:sub(H.lastAt(s)), parts[n] or "", "the last of " .. n)
+    for _, cutoff in ipairs({ 0, 1001, 1003, 1000 + n - 1, 1000 + n, 5000 }) do
+      for _, replace in ipairs({ false, true }) do
+        if n > 0 or not replace then
+          local want, got = {}, {}
+          local a = slow(s, replace, "2000:5:6", cutoff, want)
+          local b = H.putLast(s, replace and H.lastAt(s) or nil, "2000:5:6", cutoff,
+            function(d, x, y) got[#got + 1] = d .. ":" .. x .. ":" .. y end)
+          T.eq(b, a, ("%d entries, cutoff %d, replace %s"):format(n, cutoff, tostring(replace)))
+          T.eq(table.concat(got, "|"), table.concat(want, "|"), "dropped")
+        end
+      end
+    end
+  end
+end)

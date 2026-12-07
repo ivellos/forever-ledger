@@ -335,6 +335,9 @@ end
 local VALUES_KEEP = 900
 local cache, cacheTime, dirty = {}, 0, false
 local listCache = {}    -- itemID = full options list at depth 0 (tooltips, finder)
+-- Items with anything in either: a scanned price drops its item's values, and most items
+-- have none (a full scan did that 7,000 times, making a dozen keys each).
+local inCache = {}
 -- Counts each time every value is thrown away (Gold making checks whether that happened
 -- while it worked its list out over several frames: Codex review, November 21).
 local thrownAway = 0
@@ -352,12 +355,13 @@ function ns:InvalidateValues(now)
     ns.DetailCount((now and "Values: all thrown away at once, asked by %s" or "Values: all marked out of date, asked by %s"):format(ns.DetailCaller()))
   end
   if now then
-    cache, listCache, cacheTime, dirty = {}, {}, GetTime(), false; thrownAway = thrownAway + 1
+    cache, listCache, inCache, cacheTime, dirty = {}, {}, {}, GetTime(), false; thrownAway = thrownAway + 1
     usedBy, changed, anyChanged = {}, {}, false
   else dirty = true end
 end
 local function dropItem(id)
-  listCache[id] = nil
+  if not inCache[id] then return end
+  inCache[id], listCache[id] = nil, nil
   for d = 0, MAX_STEPS + 1 do
     cache[id .. ":" .. d] = nil
     cache["all:" .. id .. ":" .. d] = nil
@@ -432,7 +436,7 @@ local function follow(nextID, depth, from)
   -- The full list, kept in the same cache (cleared together) so this stays cheap.
   local key = "all:" .. nextID .. ":" .. (depth + 1)
   local list = cache[key]
-  if not list then list = options(nextID, depth + 1); cache[key] = list end
+  if not list then list = options(nextID, depth + 1); cache[key], inCache[nextID] = list, true end
   carried(list)
   for _, alt in ipairs(list) do
     if not passesThrough(alt, from) then return alt end
@@ -450,7 +454,7 @@ local function sellable(id, depth, from)
   uses(id)
   local key = "all:" .. id .. ":" .. (depth + 1)
   local list = cache[key]
-  if not list then list = options(id, depth + 1); cache[key] = list end
+  if not list then list = options(id, depth + 1); cache[key], inCache[id] = list, true end
   carried(list)
   local found
   for _, o in ipairs(list) do
@@ -568,7 +572,7 @@ best = function(id, depth)
   local hit = cache[key]
   if hit == nil then
     hit = options(id, depth)[1] or false
-    cache[key] = hit
+    cache[key], inCache[id] = hit, true
   end
   carried(hit)
   return hit or nil
@@ -585,7 +589,7 @@ local function freshCache()
   if ns.InSlices and ns.InSlices() then return end
   if (dirty and age > 30) or age > VALUES_KEEP then
     if ns.DetailCount then ns.DetailCount(dirty and "Values: all thrown away (marked out of date)" or "Values: all thrown away (15 minutes on)") end
-    cache, listCache, cacheTime, dirty = {}, {}, GetTime(), false
+    cache, listCache, inCache, cacheTime, dirty = {}, {}, {}, GetTime(), false
     usedBy, changed, anyChanged = {}, {}, false
     if ns.PerfNote then ns.PerfNote("Values thrown away (count only)", 0) end
   elseif anyChanged then
@@ -600,7 +604,7 @@ function ns.FreshValues() freshCache() end
 
 local function allOptions(id)
   local list = listCache[id]
-  if not list then list = options(id, 0); listCache[id] = list end
+  if not list then list = options(id, 0); listCache[id], inCache[id] = list, true end
   carried(list)
   return list
 end
