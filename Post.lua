@@ -68,6 +68,7 @@ end
 
 -- The least price each that brings at least what a vendor pays, after the cut.
 function ns:PostVendorFloor(id)
+  ns.CheckSell(id)
   local vendor = ns:GetSellPrice(id)
   if not vendor or vendor <= 0 then return nil end
   local cut = (ns.neutralAH and 15 or (ns.db.settings.ahCut or 5)) / 100

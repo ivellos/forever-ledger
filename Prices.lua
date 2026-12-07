@@ -52,6 +52,7 @@ local rawGetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 -- and one the game says it doesn't have isn't asked about again this session.
 local ASK_AGAIN = 60
 local askedAt, noSuchItem = {}, {}
+local known, readAt = {}, {}   -- every item in infoCache in the order they came, and when each was last read
 
 -- Items the game hasn't loaded are asked for a few each frame. Asked all at once (Gold
 -- making's list reads thousands), the answers came back together and the game took them
@@ -111,7 +112,9 @@ local function getItemInfo(id)
     return
   end
   local function keep(...)
-    if (...) ~= nil then infoCache[id] = { n = select("#", ...), ... }; askedAt[id] = nil
+    if (...) ~= nil then
+      infoCache[id] = { n = select("#", ...), ... }
+      known[#known + 1], readAt[id], askedAt[id] = id, now, nil
     else askedAt[id] = now end
     return ...
   end
@@ -127,6 +130,69 @@ local function getItemInfo(id)
   return keep(rawGetItemInfo(id))
 end
 ns.GetItemInfo = getItemInfo
+-- The vendor price again, from the game itself. Blizzard changes vendor prices with
+-- hotfixes while people play (December 7: Bottled Screams went from 2g 50s to 50s), and the
+-- details remembered above kept the old price until a reload, so flips were bought at a
+-- loss. Remembering stays (above: why); instead the price is read again where gold depends
+-- on it: an item about to be called a flip, the auction house pages, right before the Buy
+-- queue buys, and everything else a few items a second (below).
+local SELL_AGAIN, SELL_TRUST, SELL_ASK = 5, 30, 2   -- seconds
+local sellAsked = {}
+-- Keeps what the game just said about an item. False if it said nothing.
+local function keepSell(id, ...)
+  if (...) == nil then return false end
+  readAt[id], sellAsked[id] = GetTime(), nil
+  local hit, sell = infoCache[id], (select(11, ...))
+  if hit and hit[11] == sell then return true end
+  local was
+  if hit then was = hit[11] else was = ns.db and ns.db.vendorSell[id] end
+  if not hit then known[#known + 1] = id end
+  infoCache[id] = { n = select("#", ...), ... }
+  askedAt[id] = nil
+  if ns.db and (was or 0) ~= (sell or 0) then
+    ns:GetSellPrice(id)   -- (saves it, and notes the day it changed)
+    if ns.InvalidateItem then ns:InvalidateItem(id) end
+  end
+  return true
+end
+-- Reads an item's vendor price again (at most every 5 seconds, unless `now`). True if the
+-- game has just said what it is; false if it has to be asked first (the answer comes a
+-- moment later).
+function ns.CheckSell(id, now)
+  if not id or not rawGetItemInfo then return true end
+  local t, at = GetTime(), readAt[id]
+  if at and not now and t - at < SELL_AGAIN then return true end
+  local trusted = at ~= nil and t - at < SELL_TRUST
+  if sellAsked[id] and t - sellAsked[id] < SELL_ASK then return trusted end
+  if notLoaded(id) then
+    sellAsked[id] = t
+    ns.RequestItem(id)
+    return trusted
+  end
+  if keepSell(id, rawGetItemInfo(id)) then return true end
+  -- (With no way to ask, what's remembered is all there is.)
+  if not (C_Item and C_Item.RequestLoadItemDataByID) then return true end
+  sellAsked[id] = t   -- (reading it asked the game)
+  return trusted
+end
+-- Every item read this session, 20 a second: only ones the game has loaded, so nothing is
+-- asked of the server. Thousands of items take a few minutes a round.
+local CHECKS = 20
+local nextCheck = 0
+local function checkSome()
+  local cached = C_Item and C_Item.IsItemDataCachedByID
+  if not cached or not rawGetItemInfo then return end
+  for _ = 1, math.min(CHECKS, #known) do
+    nextCheck = nextCheck % #known + 1
+    local id = known[nextCheck]
+    local ok, yes = pcall(cached, id)
+    if ok and yes then keepSell(id, rawGetItemInfo(id)) end
+  end
+end
+ns:OnReady(function()
+  if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(1, ns.Timed("Vendor prices: checked again", checkSome)) end
+end)
+ns._sellCheckTest = { some = checkSome, count = function() return #known end }   -- (tests)
 -- (Registered before the handlers below, which read the item as it arrives.)
 ns:On("GET_ITEM_INFO_RECEIVED", function(id, success)
   if not id then return end
@@ -139,6 +205,11 @@ ns:On("GET_ITEM_INFO_RECEIVED", function(id, success)
   -- price): its values go, so lists kept until their inputs change (the Recipes tab) see
   -- it, even when its vendor price was saved already (Codex review, November 21).
   if success and missed and ns.InvalidateItem then ns:InvalidateItem(id) end
+  -- Its vendor price was asked for again (ns.CheckSell).
+  if sellAsked[id] then
+    sellAsked[id] = nil
+    if success then keepSell(id, rawGetItemInfo(id)) end
+  end
 end)
 
 -- Item names, remembered in saved data once the game has given them. The game keeps

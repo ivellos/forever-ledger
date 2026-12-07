@@ -324,3 +324,45 @@ T.test("Deal check: costly items yield on elapsed budget before the count limit"
   T.runTimers()
   assert(ok, err)
 end)
+
+-- December 7: a hotfix took Bottled Screams from 2g 50s to 50s at vendors, and flips were
+-- still bought at the old limit.
+T.test("Buy queue: a flip isn't bought at a vendor price the game has since lowered", function()
+  local ID, start, realC = 93010, S.now, C_Item
+  local cancelled = 0
+  rawset(C_AuctionHouse, "CancelCommoditiesPurchase", function() cancelled = cancelled + 1 end)
+  local function waiting(limit, worth, state)
+    local e = { id = ID, lane = "flips", reason = "flip", limit = limit, worth = worth }
+    Q.lanes = { flips = { e }, lists = {} }
+    Q.cur, Q.plan, Q.state, Q.note = e, { kind = "commodity", qty = 1, cost = 20000, total = 20000 }, state, nil
+    return e
+  end
+  local ok, err = pcall(function()
+    S.items[ID] = { name = "Test Shrieks", sell = 25000 }
+    local e = waiting(22500, 25000, "confirm")
+    T.eq(Q.limitDropped(e), false, "nothing changed: buy as planned")
+    S.items[ID].sell = 5000
+    T.eq(Q.limitDropped(e), true, "not sent")
+    T.eq(cancelled, 1, "the waiting purchase is called off")
+    T.eq(e.limit, 4500, "looked up again at the new limit")
+    T.eq(e.worth, 5000)
+    T.ok(tostring(Q.note):find("Vendors now pay", 1, true), "says why: " .. tostring(Q.note))
+    -- The game has forgotten the item: nothing is bought until it answers.
+    e = waiting(4500, 5000, "ready")
+    S.now = S.now + 40
+    C_Item = { IsItemDataCachedByID = function() return false end, RequestLoadItemDataByID = function() end }
+    T.eq(Q.limitDropped(e), true, "held")
+    T.eq(Q.note, Q.ASKING)
+    T.eq(Q.state, "ready", "the plan stays")
+    T.eq(cancelled, 1)
+    T.fire("GET_ITEM_INFO_RECEIVED", ID, true)
+    T.eq(Q.limitDropped(e), false, "answered, the same price: goes ahead")
+    T.eq(Q.note, nil)
+  end)
+  C_Item = realC
+  rawset(C_AuctionHouse, "CancelCommoditiesPurchase", nil)
+  S.now, S.items[ID], ns.db.vendorSell[ID], ns.db.vendorSellChanged[ID] = start, nil, nil, nil
+  Q.cur, Q.plan, Q.state, Q.note, Q.lanes = nil, nil, "idle", nil, { flips = {}, lists = {} }
+  T.runTimers()
+  assert(ok, err)
+end)
