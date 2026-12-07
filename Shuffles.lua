@@ -89,7 +89,7 @@ end
 -- the Minor Wizard Oil shuffle, owner's test September 30.)
 local function buyInfo(id, market)
   local vendor = ns:GetVendorBuyPrice(id)
-  local ah = ns:GetPrice(id)
+  local ah = ns:SeenPrice(id)
   if vendor and (not ah or vendor <= ah) then return vendor, nil end
   return ah, market[id] and market[id].q
 end

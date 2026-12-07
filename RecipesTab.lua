@@ -62,7 +62,7 @@ end
 ---------------------------------------------------------------------------
 local function unitCost(id)
   -- The cheaper of a vendor and the auction house.
-  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:GetPrice(id))
+  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:SeenPrice(id))
   if vendor and ah then return math.min(vendor, ah) end
   return vendor or ah
 end

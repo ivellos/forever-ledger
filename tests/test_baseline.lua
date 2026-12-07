@@ -14,9 +14,9 @@ end
 -- Cloth (a step of 3): typical left out (= cheapest 50), listed left out (none).
 local PACKED = ("%s.%s.%s.%s,%s.%s..,"):format(b36(ID), b36(10), b36(12), b36(300), b36(OTHER - ID), b36(50))
 
-local function withData(fn)
+local function withData(fn, made, packed)
   local oldData, oldMarket = ns.BASELINE_DATA, ns.BaselineMarket
-  ns.BASELINE_DATA = { made = 1789000000, markets = { [KEY] = { days = 14, d = PACKED } } }
+  ns.BASELINE_DATA = { made = made or 1789000000, markets = { [KEY] = { days = 14, d = packed or PACKED } } }
   ns.BaselineMarket = function() return KEY end
   local ok, err = pcall(fn)
   ns.BASELINE_DATA, ns.BaselineMarket = oldData, oldMarket
@@ -93,4 +93,64 @@ T.test("Deals: the starting price stands in for too few days of our own", functi
     ns.db.settings.startPrices = false
     T.eq(ns:DealUsualPrice(ID), nil)
   end)
+end)
+
+-- What says to buy, craft or list needs a price seen on the auction house, even when the file
+-- was made this minute (Codex review, December 6).
+local MAT, EXTRA, OUT = 89101, 89102, 89103
+local function scanned(id, p)
+  ns.db.prices[ns.MarketKey()] = ns.db.prices[ns.MarketKey()] or {}
+  ns.db.prices[ns.MarketKey()][id] = { m = p, a = p, q = 300, t = T.S.now }
+  ns:InvalidateValues(true)
+end
+local function recipe(mats)
+  T.resetDB()
+  ns.db.chars[ns.CharKey()] = { name = "Tester", realm = "Testrealm", faction = "Alliance",
+    profs = { Tailoring = { rank = 300, recipes = { [9877] = { n = "Test cloak", out = OUT, oq = 1, r = mats } } } } }
+  ns:BuildUsageIndex()
+  scanned(MAT, 10)
+end
+local function crafted()
+  for _, section in ipairs({ ns:FindShuffles() }) do
+    if type(section) == "table" then
+      for _, s in ipairs(section) do if s.id == MAT and s.opt and s.opt.kind == "craft" then return s end end
+    end
+  end
+end
+local function ahWay(id)
+  for _, o in ipairs(ns:Options(id)) do if o.kind == "ah" then return o.value end end
+end
+
+T.test("A new file's starting price isn't a price to sell at: no shuffle, limit or suggestion", function()
+  recipe({ { MAT, 1 } })
+  ns.db.vendorSell[OUT] = 1
+  withData(function()
+    ns:InvalidateValues(true)
+    T.eq((ns:GetPrice(OUT)), 1200)
+    T.eq((ns:SeenPrice(OUT)), nil)
+    T.ok((ahWay(OUT) or 0) > 900 and ahWay(OUT) < 1000, "the item's own worth: its usual cheapest after the cut")
+    T.eq(ns:SellFacts(OUT, false, true).ah, nil, "no suggestion to list it")
+    T.eq(crafted(), nil, "no shuffle ending in it")
+    T.ok((ns:BuyAtOrBelow(MAT) or 0) < 10, "no buying limit from it")
+    scanned(OUT, 1000)
+    T.ok(ns:SellFacts(OUT, false, true).ah, "scanned: a suggestion")
+    T.ok(crafted(), "scanned: the shuffle")
+    T.ok(ns:BuyAtOrBelow(MAT) > 500, "scanned: the limit")
+  end, T.S.now, ("%s.%s.%s.%s"):format(b36(OUT), b36(1000), b36(1200), b36(300)))
+end)
+
+T.test("A starting price isn't something you can buy at: a material nobody was seen listing", function()
+  for _, made in ipairs({ T.S.now, 1789000000 }) do
+    recipe({ { MAT, 1 }, { EXTRA, 1 } })
+    ns.db.vendorSell[OUT] = 100
+    withData(function()
+      ns:InvalidateValues(true)
+      T.eq((ns:GetPrice(EXTRA)), 5)
+      T.eq(crafted(), nil, "its other material was never seen")
+      T.eq(ns:BuyAtOrBelow(MAT), nil)
+      scanned(EXTRA, 5)
+      T.ok(crafted(), "scanned: the shuffle")
+    end, made, ("%s.%s.."):format(b36(EXTRA), b36(5)))
+  end
+  T.resetDB(); ns:BuildUsageIndex(); ns:InvalidateValues(true)
 end)

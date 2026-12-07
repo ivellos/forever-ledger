@@ -63,7 +63,9 @@ local function ahSale(id, needListings)
   local p, src, when, rec = ns:GetPrice(id)
   if not p then return end
   -- A starting price (Baseline.lua) is the usual typical price: selling means its usual cheapest.
+  -- Only for the item itself: a chain needs a price seen on the auction house (ns:SeenPrice).
   if src == "starting price" then
+    if needListings then return end
     local _, low = ns:BaselinePrice(id)
     if low and low < p then p = low end
   end
@@ -303,7 +305,7 @@ end
 local function buyCost(id)
   uses(id)
   -- The cheaper of a vendor and the auction house (see buyInfo in Shuffles.lua).
-  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:GetPrice(id))
+  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:SeenPrice(id))
   if vendor and ah then return math.min(vendor, ah) end
   return vendor or ah
 end

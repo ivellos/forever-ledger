@@ -1937,13 +1937,24 @@ function ns:GetPrice(id)
     end
   end
   if rec and rec.m then return math.max(rec.a or rec.m, rec.m), "scan", rec.t, rec end
-  -- Never scanned here: the bundled starting price (Baseline.lua), dated when it was made,
-  -- so anything that needs a fresh price (shuffles, the sell suggestion) leaves it out.
+  -- Never scanned here: the bundled starting price (Baseline.lua), dated when the file was
+  -- made, which says nothing about when the item was last listed: whatever needs a price
+  -- somebody was seen asking uses ns:SeenPrice.
   if not rec and src == "auto" and ns.BaselinePrice then
     local v, _, _, _, made = ns:BaselinePrice(id)
     if v then return v, "starting price", made, nil end
   end
   return nil, nil, rec and rec.t, rec
+end
+
+-- GetPrice without the bundled starting prices: for what says to buy, craft or list (shuffles,
+-- buying limits, material costs, the sell suggestion). A starting price can be for something
+-- nobody lists now, and one from a file made today isn't today's price (Codex review,
+-- December 6: for hours after each build they counted as current).
+function ns:SeenPrice(id)
+  local price, src, when, rec = ns:GetPrice(id)
+  if src == "starting price" then return nil, nil, nil, rec end
+  return price, src, when, rec
 end
 
 -- Own observations only, for the redesign's opt-in price values. A pure function:
