@@ -204,3 +204,26 @@ T.test("No craft profit from a starting price: profession window, Recipes, price
   T.resetDB(); ns:BuildUsageIndex(); ns:InvalidateValues(true)
   if ns.ForgetRecipeIndex then ns:ForgetRecipeIndex() end
 end)
+
+T.test("The price window: the starting price until our own scans have 3 days, never for a craft", function()
+  recipe({ { MAT, 1 } })
+  if ns.ForgetRecipeIndex then ns:ForgetRecipeIndex() end
+  withData(function()
+    ns:InvalidateValues(true)
+    local s = ns:ItemPriceSummary(OUT)
+    T.eq(s.usual, nil); T.eq(s.startUsual, 1200)
+    T.eq(s.craft and s.craft.cost, 10); T.eq(s.craft.profit, nil, "no craft profit from it")
+    T.eq(ns:ItemPriceSummary(OUT, 1019).startUsual, nil, "not for one gear version")
+    ns.db.settings.startPrices = false
+    T.eq(ns:ItemPriceSummary(OUT).startUsual, nil, "turned off")
+    ns.db.settings.startPrices = true
+    local old = ns.PriceStats
+    ns.PriceStats = function() return { points = 3, days = 3, usual = 700, low = 650 } end
+    local ok, own = pcall(ns.ItemPriceSummary, ns, OUT)
+    ns.PriceStats = old
+    T.ok(ok, own)
+    T.eq(own.usual, 700); T.eq(own.startUsual, nil, "3 days of our own: ours")
+  end, T.S.now, ("%s.%s.%s.%s"):format(b36(OUT), b36(1000), b36(1200), b36(300)))
+  T.resetDB(); ns:BuildUsageIndex(); ns:InvalidateValues(true)
+  if ns.ForgetRecipeIndex then ns:ForgetRecipeIndex() end
+end)

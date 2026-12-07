@@ -54,6 +54,9 @@ function ns:ItemPriceSummary(id, suffix)
     -- The month's usual price, as shopping lists and deals use it (3 days of scans at least).
     local st = ns.PriceStats and ns:PriceStats(id, "month")
     s.usual = st and st.points >= 3 and st.usual or nil
+    -- Until then the bundled starting price, as the tooltip shows (Frank, December 7). Kept
+    -- apart from usual, which a craft's profit can fall back on; none for a gear version.
+    if not s.usual and ns.BaselinePrice then s.startUsual = ns:BaselinePrice(id) end
   end
   s.scanned = rec and rec.t
 
@@ -959,7 +962,8 @@ function ns:RefreshPriceWindow()
   if s.listed and s.listed > 0 then nowSub = count(s.listed) .. " listed" .. (s.scanned and (", " .. ns.Age(s.scanned)) or "")
   else nowSub = s.scanned and ns.Age(s.scanned) or "" end
   local tiles = {
-    { state.suffix and "Usual cheapest" or "Usual price", s.usual and ns.Money(s.usual) or dim("too new"), s.usual and "this month" or "needs 3 days of scans" },
+    { state.suffix and "Usual cheapest" or "Usual price", s.usual and ns.Money(s.usual) or s.startUsual and ns.Money(s.startUsual) or dim("too new"),
+      s.usual and "this month" or s.startUsual and "starting price" or "needs 3 days of scans" },
     { "Trend", trend or dim("too new"), trend and "7 days vs 14 before" or "needs about 10 days" },
     { "Cheapest now", now, nowSub },
     { "You have", count(s.have.total), haveSub },
