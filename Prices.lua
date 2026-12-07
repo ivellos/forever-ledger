@@ -142,7 +142,7 @@ end
 -- loss. Remembering stays (above: why); instead the price is read again where gold depends
 -- on it: an item about to be called a flip, the auction house pages, right before the Buy
 -- queue buys, and everything else a few items a second (below).
-local SELL_AGAIN, SELL_TRUST, SELL_ASK = 5, 30, 2   -- seconds
+local SELL_AGAIN, SELL_ASK = 5, 2   -- seconds
 local sellAsked = {}
 -- Keeps what the game just said about an item. False if it said nothing.
 local function keepSell(id, ...)
@@ -161,25 +161,26 @@ local function keepSell(id, ...)
   end
   return true
 end
--- Reads an item's vendor price again (at most every 5 seconds, unless `now`). True if the
--- game has just said what it is; false if it has to be asked first (the answer comes a
--- moment later).
+-- Reads an item's vendor price again (at most every 5 seconds, unless `now`). With `now`,
+-- true only if the game has just said what it is: false while it has to be asked, however
+-- recent the last reading, since the new price is exactly what isn't known then (Codex
+-- review, December 7: a reading under 30 seconds old was enough to buy on). The answer comes
+-- a moment later.
 function ns.CheckSell(id, now)
   if not id or not rawGetItemInfo then return true end
   local t, at = GetTime(), readAt[id]
   if at and not now and t - at < SELL_AGAIN then return true end
-  local trusted = at ~= nil and t - at < SELL_TRUST
-  if sellAsked[id] and t - sellAsked[id] < SELL_ASK then return trusted end
+  if sellAsked[id] and t - sellAsked[id] < SELL_ASK then return false end
   if notLoaded(id) then
     sellAsked[id] = t
     ns.RequestItem(id)
-    return trusted
+    return false
   end
   if keepSell(id, rawGetItemInfo(id)) then return true end
   -- (With no way to ask, what's remembered is all there is.)
   if not (C_Item and C_Item.RequestLoadItemDataByID) then return true end
   sellAsked[id] = t   -- (reading it asked the game)
-  return trusted
+  return false
 end
 -- Every item read this session, 20 a second: only ones the game has loaded, so nothing is
 -- asked of the server. Thousands of items take a few minutes a round.

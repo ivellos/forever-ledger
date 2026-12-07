@@ -524,7 +524,7 @@ function search()
   Q.userPicked, Q.waitText, Q.waitHint = nil, nil, nil
   leaveStalePage()
   -- Asked for now, so it's known by the time you can buy (limitDropped).
-  if e.reason == "flip" then ns.CheckSell(e.id, true) end
+  if Q.needsVendor(e) then ns.CheckSell(e.id, true) end
   Q.tries = (Q.tries or 0) + 1
   if Q.tries > 3 then finishTarget("no reply from the auction house."); return end
   -- Gear: the stat versions the whole-list reading just saw cheap enough (Sweep.lua), searched
@@ -1112,9 +1112,17 @@ end
 -- you play (December 7: Bottled Screams, 2g 50s to 50s, bought at a loss). If the game has
 -- to be asked for it, nothing is bought until it has answered.
 Q.ASKING = "Checking what a vendor pays for it: try again in a moment."
+-- Whether only what a vendor pays makes it worth its limit: every vendor flip or watched item
+-- that a price of yours doesn't cover now. Not by why it was listed: one listed at your price
+-- and no longer watched is bought as a vendor flip (Codex review, December 7).
+function Q.needsVendor(e)
+  if not (e and (e.reason == "flip" or e.reason == "watch")) then return false end
+  local yours = ns.WatchPrice and ns:WatchPrice(e.id)
+  return not (yours and yours > 0 and yours >= (e.limit or 0))
+end
 local function limitDropped(e)
   if not (e and (e.reason == "flip" or e.reason == "watch") and ns.FlipLimitNow) then return false end
-  if e.reason == "flip" and not ns.CheckSell(e.id, true) then
+  if Q.needsVendor(e) and not ns.CheckSell(e.id, true) then
     trace("held: the game hasn't said what a vendor pays now")
     Q.note = Q.ASKING
     if refreshQueue then refreshQueue() end
