@@ -1061,7 +1061,7 @@ local function putLast(s, at, entry, cutoff, onDrop)
   if start > 1 or at then s = s:sub(start, stop) end
   return at and s .. entry or s .. "|" .. entry
 end
-ns._historyTest = { lastAt = lastAt, putLast = putLast }   -- (tests)
+ns._historyTest.lastAt, ns._historyTest.putLast = lastAt, putLast
 
 -- A finished day adds to the all-time figures.
 -- (ns.ReadAllTime, Core.lua, also reads a value an earlier realm move joined: gold audit G9.)
