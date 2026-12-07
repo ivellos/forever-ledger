@@ -1811,7 +1811,7 @@ function ns:ApiReport()
   for _, path in ipairs(checks) do
     print(("  %s %s"):format(has(path) and "|cff7fd39cyes|r" or "|cffee8597no|r ", path))
   end
-  print("  Market: " .. ns.MarketKey())
+  print("  Market: " .. (ns.MarketKey():gsub("|", "||"))) -- "|H" (Horde) would start a link
   print(("  %s GLOBAL_MOUSE_DOWN event (Buy queue panel comes to the front)"):format(
     ns:EventKnown("GLOBAL_MOUSE_DOWN") and "|cff7fd39cyes|r" or "|cffee8597no|r "))
   for _, event in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do

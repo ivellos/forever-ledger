@@ -154,3 +154,13 @@ T.test("A starting price isn't something you can buy at: a material nobody was s
   end
   T.resetDB(); ns:BuildUsageIndex(); ns:InvalidateValues(true)
 end)
+
+T.test("The /fl api line: bars doubled, so chat doesn't read |n as a new line", function()
+  local old = ns.BaselineRegion
+  ns.BaselineRegion = function() return "us" end
+  local ok, err = pcall(withData, function()
+    T.eq(ns.BaselineReport():match("^[^,]+, %d+ items, %d+ days"), "us||normal||Alliance, 2 items, 14 days")
+  end)
+  ns.BaselineRegion = old
+  if not ok then error(err, 0) end
+end)

@@ -98,8 +98,9 @@ function ns.BaselineReport()
   if not region then return ("none for this region (%s)"):format(tostring(GetCurrentRegion and GetCurrentRegion())) end
   if not key then return ("none for this realm (%s)"):format(tostring(realm)) end
   local p = market(key)
-  if not p then return ("none for %s"):format(key) end
-  return ("%s, %d items, %d days, made %s%s"):format(key, p.n, p.days, date("%Y-%m-%d", data.made or 0),
+  local shown = key:gsub("|", "||") -- chat reads a single "|n" (us|normal) as a new line
+  if not p then return ("none for %s"):format(shown) end
+  return ("%s, %d items, %d days, made %s%s"):format(shown, p.n, p.days, date("%Y-%m-%d", data.made or 0),
     on() and "" or ", turned off")
 end
 

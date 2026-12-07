@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - Starting prices included: a usual price for every item on each Forever auction house, from Blizzard's own auction data over the two weeks before the release, so tooltips, values and Deals work from your first scan. Used only until your own scans have some; Settings, Global settings, Prices turns them off (GitHub #53).
 
+### Fixed
+- `/fl api` shows the auction house's name in full, without breaking the line.
+
 ## [0.32.0] - 2026-12-05
 
 ### Highlights
