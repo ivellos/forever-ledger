@@ -14,10 +14,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Buy queue: the Vendor flips list is worked out faster.
 
 ### Fixed
-- Vendor prices changed by a Blizzard hotfix while you play are noticed without a reload (Bottled Screams went from 2g 50s to 50s and was still shown and bought as a vendor flip). The Buy queue reads the price from the game again right before every vendor flip it buys, and stops if vendors now pay less.
 - Profession window: nothing of ours is placed while another addon has the window open but hidden (Linked Inn's background reading).
 - Profession window: closing the panel in combat no longer leaves the side tabs away from the window.
 - `/fl api` shows the auction house's name in full, without breaking the line.
+
+## [0.32.1] - 2026-12-07
+
+### Highlights
+- ✓ **Vendor prices after a hotfix**: when Blizzard changes what vendors pay while you play (Bottled Screams went from 2g 50s to 50s), Forever Ledger now notices without a reload, and the Buy queue checks the price again right before it buys a vendor flip.
+
+### Fixed
+- Vendor prices changed by a Blizzard hotfix while you play are noticed without a reload (Bottled Screams went from 2g 50s to 50s and was still shown and bought as a vendor flip). The Buy queue reads the price from the game again right before every vendor flip it buys, and stops if vendors now pay less.
 
 ## [0.32.0] - 2026-12-05
 
