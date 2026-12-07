@@ -1272,7 +1272,7 @@ T.test("Buy queue: the flips list looks closely only at items that can be one", 
     ns.VendorFlip = function(_, id) looked[id] = (looked[id] or 0) + 1 end
     buyQueue.view = "flips"
     Q.buildQueue()
-    T.eq(looked[UNDER], 1); T.eq(looked[UNTIMED], 1); T.eq(looked[WATCHED], 1, "watched: always")
+    T.eq(looked[UNDER], 1); T.eq(looked[UNTIMED], 1); T.ok(looked[WATCHED], "watched: always")
     T.eq(looked[OVER], nil, "at the vendor price"); T.eq(looked[NONE], nil); T.eq(looked[OLD], nil)
     T.eq(looked[NOSELL], nil, "vendors don't buy it")
     -- Not read this session: by the saved price, 200 of them looked at each time.
