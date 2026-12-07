@@ -173,14 +173,9 @@ end
 -- { ..., fix = true } a fix (a wrench). The small ones share one card.
 ---------------------------------------------------------------------------
 ns.WHATS_NEW = {
-  version = "0.32.0",
+  version = "0.32.1",
   lines = {
-    { "Crafting profits in the profession window: every recipe's profit per craft in the game's list, and a panel beside it with the materials, what a skill point costs and the most profitable recipes.", major = true },
-    { "Buy as a set: a shopping list can wait until everything on it is at or under your price, so a craft's materials aren't left half bought." },
-    { "Auction length: pick 2, 8 or 24 hours for the Post tab." },
-    { "Ads where you want them: the Customers window's ads go to Trade, General, Say or Yell." },
-    { "Disenchant values at today's prices: the usual-price cap can be turned off, so a price rise counts straight away.", change = true },
-    { "Whisper errors: no more cannot be accessed while tainted errors on whispers after using the Customers window's Whisper button.", fix = true },
+    { "Vendor prices after a hotfix: when Blizzard changes what vendors pay while you play, Forever Ledger now notices without a reload, and the Buy queue checks the price again right before it buys a vendor flip.", fix = true },
   },
 }
 
