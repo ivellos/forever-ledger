@@ -67,10 +67,11 @@ local function unitCost(id)
   return vendor or ah
 end
 
--- Profit per craft at today's prices, and the output's best option (or nil).
+-- Profit per craft at today's prices, and the output's best option (or nil). Never from a
+-- starting price: the output has to have been seen on the auction house.
 local function craftValue(r)
   if not r.out then return end
-  local best = ns:BestOption(r.out)
+  local best = ns:SeenOption(r.out)
   if not best then return end
   local cost = 0
   for _, m in ipairs(r.r or {}) do

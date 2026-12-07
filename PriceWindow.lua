@@ -133,11 +133,12 @@ function ns:CraftQuote(id, suffix, fallback, withHave, recipe)
   -- What one sells for: the auction house value Worth to you shows (the lower of today's
   -- price and the usual one, after the cut and one unsold listing's deposit), so the two
   -- never disagree (owner's screenshot, November 8: Bolt of Silk Cloth showed 59c profit
-  -- at 8s 55c while Worth to you said 7s 35c).
+  -- at 8s 55c while Worth to you said 7s 35c). Not a starting price: no profit until a scan
+  -- has seen one listed.
   local ah
   if not suffix and ns.Options then
     for _, o in ipairs(ns:Options(id)) do
-      if o.kind == "ah" then ah = o; break end
+      if o.kind == "ah" and not o.starting then ah = o; break end
     end
   end
   if ah then

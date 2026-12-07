@@ -114,11 +114,11 @@ function ns:RecipeQuote(recipe, opts)
   if not q.missing then q.cost = total / n end
 
   -- What one item brings: the auction house as Worth to you counts it (after the cut and
-  -- one unsold listing), a vendor, and disenchanting it when one of your characters can.
+  -- one unsold listing; not at a starting price), a vendor, and disenchanting it when one of your characters can.
   if recipe.out then
     local out = recipe.out
     for _, o in ipairs(ns:Options(out)) do
-      if o.kind == "ah" then q.ah, q.deposit = o.value, o.deposit or 0; break end
+      if o.kind == "ah" and not o.starting then q.ah, q.deposit = o.value, o.deposit or 0; break end
     end
     q.vendor = ns:GetSellPrice(out)
     if q.vendor and q.vendor <= 0 then q.vendor = nil end

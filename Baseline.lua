@@ -5,8 +5,9 @@
 --   * ns:GetPrice's last source, when the item has no record of our own at all;
 --   * the tooltip's usual price, when our own history has fewer than 3 days;
 --   * Deals' usual price (Shuffles.lua DealUsualPrice), when our own has too few days.
--- Never for what says to buy, craft or list: shuffles, buying limits, material costs and the
--- sell suggestion need a price seen on the auction house (Prices.lua ns:SeenPrice).
+-- Never for what says to buy, craft or list: shuffles, buying limits, material costs, craft
+-- profits and the sell suggestion need a price seen on the auction house (Prices.lua
+-- ns:SeenPrice, Values.lua ns:SeenOption).
 -- Always labelled "starting price", never saved, synced or given to other addons (API.lua
 -- reads our own scans only). Settings, Global settings, Prices: startPrices turns it off.
 local _, ns = ...

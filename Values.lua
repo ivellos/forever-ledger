@@ -94,7 +94,8 @@ local function ahSale(id, needListings)
     local ok, usual, points = pcall(ns.UsualPrice, ns, id, "week")
     if ok and usual and usual < p and ((points or 0) >= 3 or p > usual * YOUNG_SPIKE) then p = usual end
   end
-  return ns:AuctionSaleValue(id, p)
+  local value, deposit, source = ns:AuctionSaleValue(id, p)
+  return value, deposit, source, src == "starting price"
 end
 
 local function vendorSale(id)
@@ -473,13 +474,15 @@ options = function(id, depth)
     if o.value and o.value > 0 then o.id = id; list[#list + 1] = o end
   end
 
-  local sale, deposit, source = ahSale(id, depth > 0)
+  local sale, deposit, source, starting = ahSale(id, depth > 0)
   -- The deposit allowance only when this item itself is what you'd list (owner, October
   -- 7: not for the dust from a disenchant or a craft's output down a chain, so the
   -- Disenchant finder, shuffles and shopping-list limits are unchanged). Deals and the
   -- Booty Bay view, which resell the item itself, use ns:AuctionSaleValue directly.
   if depth > 0 and sale and deposit then sale, deposit = sale + deposit, 0 end
-  add({ kind = "ah", value = sale, deposit = deposit, depositSource = source })
+  -- starting: from a bundled starting price. Worth to you shows it; a craft's profit leaves
+  -- it out (ns:SeenOption), as nobody was seen selling one (Codex, Frank agreed, December 7).
+  add({ kind = "ah", value = sale, deposit = deposit, depositSource = source, starting = starting or nil })
   local vendor = vendorSale(id)
   add({ kind = "vendor", value = vendor, vendorInstead = vendor and sale and deposit and deposit > 0 and sale <= vendor and sale + deposit > vendor })
 
@@ -607,6 +610,15 @@ function ns:BestOption(id)
   if not id or not ns.db then return end
   freshCache()
   return best(id, 0)
+end
+
+-- The best option that isn't a sale at a bundled starting price: for what a craft makes.
+function ns:SeenOption(id)
+  local o = ns:BestOption(id)
+  if not (o and o.starting) then return o end
+  for _, other in ipairs(ns:Options(id)) do
+    if not other.starting then return other end
+  end
 end
 
 -- A material as something you get from a disenchant: no deposit allowance, thin markets

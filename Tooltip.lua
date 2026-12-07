@@ -520,10 +520,11 @@ local function addLines(realTT, id, part, copyPrice)
   end
   local stats = on("tipPrice") and ns.PriceStats and ns:PriceStats(id, "month")
   local usual = stats and stats.points >= 3 and stats.usual or nil
+  local seenUsual = usual   -- (a craft's profit never comes from a starting price)
   -- Fewer than 3 days of our own: the bundled starting price (Baseline.lua), labelled so.
   local startUsual = not usual and on("tipPrice") and ns.BaselinePrice and ns:BaselinePrice(id) or nil
   usual = usual or startUsual
-  local quote = on("tipWorth") and s.worthCraft ~= false and ns.CraftQuote and ns:CraftQuote(id, nil, usual or (own and rec.m) or nil)
+  local quote = on("tipWorth") and s.worthCraft ~= false and ns.CraftQuote and ns:CraftQuote(id, nil, seenUsual or (own and rec.m) or nil)
   if quote and not (quote.who and quote.profit) then quote = nil end   -- (only what one of yours can make)
   lap("craft")
 

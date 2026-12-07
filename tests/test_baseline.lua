@@ -164,3 +164,43 @@ T.test("The /fl api line: bars doubled, so chat doesn't read |n as a new line", 
   ns.BaselineRegion = old
   if not ok then error(err, 0) end
 end)
+
+-- What a craft makes counts only once it was seen on the auction house (Codex's
+-- recommendation, Frank agreed, December 7): no profit from a starting price, while a
+-- vendor's price still gives one and Worth to you still shows it.
+T.test("No craft profit from a starting price: profession window, Recipes, price window, tooltip", function()
+  local r = { n = "Test cloak", out = OUT, oq = 1, r = { { MAT, 1 } } }
+  local function craftLine()
+    local found
+    local tt = { AddLine = function() end, NumLines = function() return 0 end,
+      AddDoubleLine = function(_, l) if tostring(l):find("Craft it", 1, true) then found = true end end }
+    ns.TooltipLinesFor(tt, OUT)
+    return found
+  end
+  for _, made in ipairs({ T.S.now, 1789000000 }) do
+    recipe({ { MAT, 1 } })
+    ns.db.settings.tooltip = true
+    if ns.ForgetRecipeIndex then ns:ForgetRecipeIndex() end
+    ns.db.vendorSell[OUT] = 100
+    withData(function()
+      ns:InvalidateValues(true)
+      T.ok((ahWay(OUT) or 0) > 900, "Worth to you keeps it")
+      T.eq(ns:BestOption(OUT).kind, "ah")
+      T.eq(ns:SeenOption(OUT).kind, "vendor")
+      local q = ns:RecipeQuote(r)
+      T.eq(q.ah, nil); T.eq(q.best, "vendor"); T.eq(q.profit, 90, "the vendor's price still counts")
+      local kind, profit = ns._recipesTest.autoType(r, "Tailoring")
+      T.eq(profit, 90); T.eq(kind, "shuffle")
+      local c = ns:CraftQuote(OUT)
+      T.eq(c.cost, 10); T.eq(c.sells, nil); T.eq(c.profit, nil)
+      T.eq(craftLine(), nil, "no Craft it line")
+      scanned(OUT, 1000)
+      T.eq(ns:RecipeQuote(r).best, "ah", "scanned: the auction house")
+      T.ok(select(2, ns._recipesTest.autoType(r, "Tailoring")) > 800)
+      T.ok(ns:CraftQuote(OUT).profit > 800)
+      T.ok(craftLine(), "scanned: Craft it")
+    end, made, ("%s.%s.%s.%s"):format(b36(OUT), b36(1000), b36(1200), b36(300)))
+  end
+  T.resetDB(); ns:BuildUsageIndex(); ns:InvalidateValues(true)
+  if ns.ForgetRecipeIndex then ns:ForgetRecipeIndex() end
+end)
