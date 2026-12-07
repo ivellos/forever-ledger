@@ -1048,7 +1048,6 @@ T.test("Buy queue: a flip found gone stays out until a newer price", function()
   local key = ns.MarketKey()
   ns.db.prices[key] = ns.db.prices[key] or {}
   local market = ns.db.prices[key]
-  S.items[91122] = { name = "Test Trousers", sell = 294 }   -- (what the flip below says a vendor pays)
   market[91122] = { m = 200, a = 200, q = 1, t = time() - 400, src = "full" }
   local buyQueue, realFlip = ns.db.settings.buyQueue, ns.VendorFlip
   local realView = buyQueue.view
@@ -1063,6 +1062,7 @@ T.test("Buy queue: a flip found gone stays out until a newer price", function()
   end
   T.eq(listed(), true)
   local e = buyingItem(91122, 21)
+  S.items[91122].sell = 294   -- (buying() gives 1c; the flip above says a vendor pays 294)
   e.limit, Q.state, Q.plan, Q.keys = 264, "search", nil, nil
   searchRows({ { auctionID = 21, buyoutAmount = 300, quantity = 1 } })
   Q.planItem({ itemID = 91122 })
