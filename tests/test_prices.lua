@@ -368,3 +368,80 @@ T.test("Item details: read directly when the game can't be asked for them", func
   S.items[98990] = nil
   assert(ok, err)
 end)
+
+-- Blizzard's hotfix of December 7: Bottled Screams went from 2g 50s to 50s at vendors while
+-- people played, and the price remembered for the session was used until a reload.
+T.test("Vendor price: one changed while you play is noticed without a reload", function()
+  local S = T.S
+  local ID, start = 98995, S.now
+  local ok, err = pcall(function()
+    S.items[ID] = { name = "Test Screams", sell = 25000 }
+    T.eq(ns:GetSellPrice(ID), 25000)
+    S.items[ID].sell = 5000
+    T.eq(ns.CheckSell(ID), true)
+    T.eq(ns:GetSellPrice(ID), 25000, "read a moment ago: not read again yet")
+    S.now = S.now + 6
+    local before = ns.ValuesChanges()
+    T.eq(ns.CheckSell(ID), true)
+    T.eq(ns:GetSellPrice(ID), 5000)
+    T.eq(ns.db.vendorSell[ID], 5000, "saved")
+    T.eq(ns.db.vendorSellChanged[ID], ns.LocalDay(), "its older auction prices no longer count")
+    T.ok(ns.ValuesChanges() > before, "its values are worked out again")
+    S.items[ID].sell = 4000
+    T.eq(ns.CheckSell(ID, true), true)
+    T.eq(ns:GetSellPrice(ID), 4000, "read at once when asked to")
+    S.items[ID].sell = 0
+    ns.CheckSell(ID, true)
+    T.eq(ns:GetSellPrice(ID), nil, "vendors stopped buying it")
+  end)
+  S.now, S.items[ID], ns.db.vendorSell[ID], ns.db.vendorSellChanged[ID] = start, nil, nil, nil
+  assert(ok, err)
+end)
+
+T.test("Vendor price: an item the game has to ask for isn't trusted until it answers", function()
+  local S = T.S
+  local ID, start, realC = 98996, S.now, C_Item
+  local sent = {}
+  local ok, err = pcall(function()
+    S.items[ID] = { name = "Test Wails", sell = 25000 }
+    T.eq(ns:GetSellPrice(ID), 25000)
+    C_Item = {
+      IsItemDataCachedByID = function() return false end,
+      RequestLoadItemDataByID = function(id) sent[id] = (sent[id] or 0) + 1 end,
+    }
+    S.items[ID].sell = 5000
+    S.now = S.now + 40
+    T.eq(ns.CheckSell(ID, true), false, "not known")
+    T.eq(ns.CheckSell(ID, true), false)
+    while ns._itemRequestsTest.send() do end
+    T.eq(sent[ID], 1, "asked for once")
+    T.fire("GET_ITEM_INFO_RECEIVED", ID, true)
+    T.eq(ns:GetSellPrice(ID), 5000, "the answer is used")
+    T.eq(ns.CheckSell(ID, true), true)
+  end)
+  C_Item = realC
+  S.now, S.items[ID], ns.db.vendorSell[ID], ns.db.vendorSellChanged[ID] = start, nil, nil, nil
+  assert(ok, err)
+end)
+
+T.test("Vendor price: every item read is checked again in turn, only ones the game has loaded", function()
+  local S = T.S
+  local LOADED, NOT, realC = 98997, 98998, C_Item
+  local asked = 0
+  local ok, err = pcall(function()
+    S.items[LOADED], S.items[NOT] = { name = "Test Sighs", sell = 100 }, { name = "Test Groans", sell = 100 }
+    T.eq(ns:GetSellPrice(LOADED), 100); T.eq(ns:GetSellPrice(NOT), 100)
+    C_Item = {
+      IsItemDataCachedByID = function(id) return id == LOADED end,
+      RequestLoadItemDataByID = function() asked = asked + 1 end,
+    }
+    S.items[LOADED].sell, S.items[NOT].sell = 300, 300
+    for _ = 1, math.ceil(ns._sellCheckTest.count() / 20) do ns._sellCheckTest.some() end
+    T.eq(ns.db.vendorSell[LOADED], 300)
+    T.eq(ns.db.vendorSell[NOT], 100, "left for when it matters")
+    T.eq(asked, 0, "nothing asked of the server")
+  end)
+  C_Item = realC
+  for _, id in ipairs({ LOADED, NOT }) do S.items[id], ns.db.vendorSell[id], ns.db.vendorSellChanged[id] = nil, nil, nil end
+  assert(ok, err)
+end)

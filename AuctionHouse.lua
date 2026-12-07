@@ -28,6 +28,7 @@ local REASONS = {
 -- makes it worth buying.
 function ns:BuyLimit(id)
   if not id then return end
+  ns.CheckSell(id)   -- (what a vendor pays now: Prices.lua)
   local limit, option = ns:BuyAtOrBelow(id)
   local reason = option and REASONS[option.kind]
   -- Selling to a vendor: the Vendor flips settings, so the auction house and the

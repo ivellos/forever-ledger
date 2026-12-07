@@ -477,6 +477,7 @@ local function addLines(realTT, id, part, copyPrice)
     lapAt, lapMem = now, mem
   end
   ns:RememberItem(id)
+  ns.CheckSell(id)
   local addingDetails = part == "details"
   if realTT == GameTooltip then
     if addingDetails then copyPrice = shownCopyPrice else shownCopyPrice = copyPrice end

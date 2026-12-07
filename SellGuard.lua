@@ -38,6 +38,7 @@ end
 local function evaluate(g)
   local frame, post = g.frame, g.frame.PostButton
   local id, price = listing(frame)
+  if id then ns.CheckSell(id) end
   local sell = id and ns:GetSellPrice(id)
   -- On the stacks page, the whole listing: a buyer taking it all pays one cut on the lot,
   -- rounded down once, so 20 at 19c brings 361c against a vendor's 380c, though one at 19c

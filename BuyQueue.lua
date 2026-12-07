@@ -523,6 +523,8 @@ function search()
   end
   Q.userPicked, Q.waitText, Q.waitHint = nil, nil, nil
   leaveStalePage()
+  -- Asked for now, so it's known by the time you can buy (limitDropped).
+  if e.reason == "flip" then ns.CheckSell(e.id, true) end
   Q.tries = (Q.tries or 0) + 1
   if Q.tries > 3 then finishTarget("no reply from the auction house."); return end
   -- Gear: the stat versions the whole-list reading just saw cheap enough (Sweep.lua), searched
@@ -1106,19 +1108,36 @@ end
 -- the purchase waits at Confirm). Never sent above what it is now: looked up again at the
 -- new limit, or let go. A higher limit leaves the plan as it is, since it was planned
 -- under the lower one (Codex review, November 10). True when it stepped in.
+-- What a vendor pays is read from the game again first, since a hotfix can change it while
+-- you play (December 7: Bottled Screams, 2g 50s to 50s, bought at a loss). If the game has
+-- to be asked for it, nothing is bought until it has answered.
+Q.ASKING = "Checking what a vendor pays for it: try again in a moment."
 local function limitDropped(e)
   if not (e and (e.reason == "flip" or e.reason == "watch") and ns.FlipLimitNow) then return false end
+  if e.reason == "flip" and not ns.CheckSell(e.id, true) then
+    trace("held: the game hasn't said what a vendor pays now")
+    Q.note = Q.ASKING
+    if refreshQueue then refreshQueue() end
+    return true
+  end
+  if Q.note == Q.ASKING then Q.note = nil end
   local now = ns:FlipLimitNow(e.id)
   if now and now >= (e.limit or 0) then return false end
   trace(("most to pay went down: %s to %s"):format(tostring(e.limit), tostring(now)))
+  -- Say so when it's because vendors pay less than when it was listed.
+  local sell = ns:GetSellPrice(e.id) or 0
+  local less = e.reason == "flip" and e.worth and sell < e.worth
+    and (sell > 0 and ("Vendors now pay %s for it, not %s"):format(money(sell), money(e.worth)) or "Vendors no longer buy it")
   if now then
     if Q.state == "price" or Q.state == "confirm" then pcall(AH.CancelCommoditiesPurchase) end
     e.limit = now
-    Q.note = "The most to pay for it went down: checking again."
+    e.worth = less and sell or e.worth
+    Q.note = less and (less .. ": checking again.") or "The most to pay for it went down: checking again."
     again()
   else
     dropCurrent()   -- (cancels one waiting at Confirm)
     Q.note = ("Not buying %s: it's no longer watched or a vendor flip."):format(ns.ItemName(e.id) or "that")
+    if less then Q.note = ("Not buying %s. %s."):format(ns.ItemName(e.id) or "that", less) end
     Q.built = 0
     rebuildNow()
   end

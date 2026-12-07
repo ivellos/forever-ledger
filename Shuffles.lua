@@ -175,6 +175,7 @@ function ns:VendorFlip(id)
   -- vendors buy it?), which over every listed item took up to 210 ms (/fl perf, October 3).
   local raw = select(11, ns.GetItemInfo(id)) or ns.db.vendorSell[id]
   if raw and raw <= rec.m then return end
+  ns.CheckSell(id)   -- (the game's price now: a hotfix can have changed it since)
   local sell = ns:GetSellPrice(id)
   if not (sell and sell > rec.m) or ns:GetVendorBuyPrice(id) then return end
   local maxBuy = ns:VendorFlipLimit(sell)
@@ -1065,7 +1066,9 @@ function ns:FindDeals(maxAge)
     if price and not rec.none and now - (rec.t or 0) <= (maxAge or DEAL_RECENT) then
       -- Quick look at the vendor price before the full check, which reads the tooltip.
       local raw = select(11, ns.GetItemInfo(id)) or ns.db.vendorSell[id]
-      local sell = (raw == nil or raw > price) and ns:GetSellPrice(id)
+      local maybe = raw == nil or raw > price
+      if maybe then ns.CheckSell(id) end
+      local sell = maybe and ns:GetSellPrice(id)
       if sell and sell > price then
         local profit = sell - price
         if profit / sell >= vendorPct and profit >= vendorMin then
