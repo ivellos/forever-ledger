@@ -1245,3 +1245,52 @@ T.test("Buy queue: Scroll anywhere only on Vendor flips, while there's something
   ns.IsAHOpen, ns.BuyQueueAct = realOpen, realAct
   bq.screen, bq.wheel, bq.view, Q.toBuy, Q.state = was[1], was[2], was[3], was[4], was[5]
 end)
+
+-- Frank's AH13, December 7: 30 ms each time over 7,700 items.
+T.test("Buy queue: the flips list looks closely only at items that can be one", function()
+  local key = ns.MarketKey()
+  local realMarket, realFlip = ns.db.prices[key], ns.VendorFlip
+  local buyQueue = ns.db.settings.buyQueue
+  local realView = buyQueue.view
+  local UNDER, OVER, NONE, OLD, NOSELL, WATCHED, UNTIMED = 95801, 95802, 95803, 95804, 95805, 95806, 95807
+  local looked = {}
+  local ok, err = pcall(function()
+    local market = {}
+    ns.db.prices[key] = market
+    for _, id in ipairs({ UNDER, OVER, NONE, OLD, WATCHED, UNTIMED }) do S.items[id] = { name = "Quick " .. id, sell = 100 } end
+    S.items[NOSELL] = { name = "Quick none", sell = 0 }
+    for id = UNDER, UNTIMED do ns.GetItemInfo(id) end
+    market[UNDER] = { m = 50, t = time() }
+    market[OVER] = { m = 100, t = time() }
+    market[NONE] = { m = 50, none = true, t = time() }
+    market[OLD] = { m = 50, t = time() - 901 }
+    market[NOSELL] = { m = 1, t = time() }
+    market[WATCHED] = { m = 500, t = time() }
+    market[UNTIMED] = { m = 50 }
+    ns.db.watchItems = ns.db.watchItems or {}
+    ns.db.watchItems[WATCHED] = { max = 10, t = time() }
+    ns.VendorFlip = function(_, id) looked[id] = (looked[id] or 0) + 1 end
+    buyQueue.view = "flips"
+    Q.buildQueue()
+    T.eq(looked[UNDER], 1); T.eq(looked[UNTIMED], 1); T.eq(looked[WATCHED], 1, "watched: always")
+    T.eq(looked[OVER], nil, "at the vendor price"); T.eq(looked[NONE], nil); T.eq(looked[OLD], nil)
+    T.eq(looked[NOSELL], nil, "vendors don't buy it")
+    -- Not read this session: by the saved price, 200 of them looked at each time.
+    for id in pairs(market) do market[id] = nil end
+    looked = {}
+    for id = 960001, 960300 do market[id] = { m = 50, t = time() }; ns.db.vendorSell[id] = 20 end
+    market[960301] = { m = 50, t = time() }; ns.db.vendorSell[960301] = 80
+    market[960302] = { m = 50, t = time() }
+    Q.buildQueue()
+    local n = 0
+    for _ in pairs(looked) do n = n + 1 end
+    T.eq(looked[960301], 1, "saved vendor price over the cheapest")
+    T.eq(looked[960302], 1, "no saved price")
+    T.eq(n, 202)
+  end)
+  ns.db.prices[key], ns.VendorFlip, buyQueue.view = realMarket, realFlip, realView
+  ns.db.watchItems[WATCHED] = nil
+  for id = UNDER, UNTIMED do S.items[id], ns.db.vendorSell[id] = nil, nil end
+  for id = 960001, 960302 do ns.db.vendorSell[id] = nil end
+  assert(ok, err)
+end)

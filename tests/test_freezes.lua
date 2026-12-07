@@ -389,3 +389,20 @@ T.test("Recipe index: paired corrections in two recipes are a change", function(
   ns:BuildUsageIndex()
   assert(ok, err)
 end)
+
+-- Frank's AH13, December 7: "ForeverLedger 135" frames over 100 ms, with nothing timed over
+-- 70 ms, and no telling which were from before the reload.
+T.test("Freeze watch: our frames over 100 ms since the reload, and those before it apart", function()
+  ns.ResetOver(nil)
+  ns.NoteOver({ ForeverLedger = 135, Bags = 5 })
+  local text = table.concat(ns.OverLines({ ForeverLedger = 135, Bags = 5 }), "\n")
+  T.ok(text:find("(or /fl perf reset): none; Forever Ledger 135 before that", 1, true), text)
+  ns.NoteOver({ ForeverLedger = 137, Bags = 9 })
+  local lines = ns.OverLines({ ForeverLedger = 137, Bags = 9 })
+  T.ok(lines[1]:find("Bags 4, ForeverLedger 2; Forever Ledger 135 before that", 1, true), lines[1])
+  T.eq(#lines, 2, "one line for the second it happened in")
+  T.ok(lines[2]:find("Forever Ledger 2; most timed work in one frame then", 1, true), lines[2])
+  ns.ResetOver({ ForeverLedger = 137, Bags = 9 })
+  T.eq(#ns.OverLines({ ForeverLedger = 137, Bags = 9 }), 1, "reset")
+  ns.ResetOver(nil)
+end)

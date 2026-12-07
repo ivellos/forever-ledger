@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 - Profession window: much less work while the auction house is being scanned, when the window opens and after every bag change. Prices on the recipes, the panel and the Most profit list now follow new prices every few seconds while it's open.
-- Full scans: less stutter while one is read and saved, and much less memory used for it. A big scan may take a few seconds longer to finish reading.
+- Full scans: less stutter while one is read and saved. A big scan may take a few seconds longer to finish reading.
 - Buy queue: the Vendor flips list is worked out faster.
 
 ### Fixed

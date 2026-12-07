@@ -53,6 +53,10 @@ local rawGetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 local ASK_AGAIN = 60
 local askedAt, noSuchItem = {}, {}
 local known, readAt = {}, {}   -- every item in infoCache in the order they came, and when each was last read
+-- The vendor price the game gave for each item read this session (0: none), as a plain table
+-- for a quick look at thousands of items (the Buy queue's flips).
+local sellNow = {}
+ns.sellNow = sellNow
 
 -- Items the game hasn't loaded are asked for a few each frame. Asked all at once (Gold
 -- making's list reads thousands), the answers came back together and the game took them
@@ -115,6 +119,7 @@ local function getItemInfo(id)
     if (...) ~= nil then
       infoCache[id] = { n = select("#", ...), ... }
       known[#known + 1], readAt[id], askedAt[id] = id, now, nil
+      sellNow[id] = (select(11, ...)) or 0
     else askedAt[id] = now end
     return ...
   end
@@ -130,12 +135,6 @@ local function getItemInfo(id)
   return keep(rawGetItemInfo(id))
 end
 ns.GetItemInfo = getItemInfo
--- The vendor price the game gave for an item already read this session, else nil: for a
--- quick look at thousands of items (the Buy queue's flips).
-function ns.KnownSell(id)
-  local hit = infoCache[id]
-  return hit and hit[11]
-end
 -- The vendor price again, from the game itself. Blizzard changes vendor prices with
 -- hotfixes while people play (December 7: Bottled Screams went from 2g 50s to 50s), and the
 -- details remembered above kept the old price until a reload, so flips were bought at a
@@ -154,7 +153,7 @@ local function keepSell(id, ...)
   if hit then was = hit[11] else was = ns.db and ns.db.vendorSell[id] end
   if not hit then known[#known + 1] = id end
   infoCache[id] = { n = select("#", ...), ... }
-  askedAt[id] = nil
+  sellNow[id], askedAt[id] = sell or 0, nil
   if ns.db and (was or 0) ~= (sell or 0) then
     ns:GetSellPrice(id)   -- (saves it, and notes the day it changed)
     if ns.InvalidateItem then ns:InvalidateItem(id) end

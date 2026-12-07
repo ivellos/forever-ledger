@@ -106,6 +106,7 @@ local badgeIds = {}
 -- shopping lists (owner, October 2: so someone working on a shopping list can't buy a
 -- flip by accident, and someone farming flips can just keep scrolling).
 -- Returns { flips = {...}, lists = {...} }.
+local UNREAD = 200
 local function buildQueue()
   local s = S()
   local market = ns.db.prices[ns.MarketKey()] or {}
@@ -149,13 +150,24 @@ local function buildQueue()
 
   if view() == "flips" then
     local list = {}
+    -- Most of the thousands of items are passed over with plain table reads: nothing listed,
+    -- seen too long ago (left out below anyway), or not under what a vendor pays. With a few
+    -- function calls for each it took 30 ms a time, 70 at most (Frank's /fl perf, December 7).
+    -- An item the game hasn't been asked about this session goes by its saved vendor price,
+    -- except UNREAD of them each time, which are looked at in full (that asks the game).
+    local sells, saved, watched = ns.sellNow, ns.db.vendorSell, ns.db.watchItems or {}
+    local oldest, unread = time() - DROP_SECONDS, UNREAD
     for id, rec in pairs(market) do
-      -- Nothing listed, or not under what a vendor pays (most items): passed over without the
-      -- full look, which over 9,000 items took 61 ms (Frank's /fl perf, December 7).
-      local look = rec.m and not rec.none
-      if look and not ns:IsWatched(id) then
-        local sell = ns.KnownSell(id)
-        look = not (sell and sell <= rec.m)
+      local m, look = rec.m, false
+      if m and not rec.none and (not rec.t or rec.t >= oldest) then
+        local sell = sells[id]
+        if watched[id] then look = true
+        elseif sell then look = sell > m
+        else
+          local s = saved[id]
+          look = not (s and s > 0 and s <= m)
+          if not look and unread > 0 then look, unread = true, unread - 1 end
+        end
       end
       -- Watched items (Watched.lua) join the flips at your price.
       local f = look and ns:FlipOrWatched(id) or nil

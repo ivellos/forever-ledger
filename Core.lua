@@ -990,6 +990,39 @@ function ns.NoteFrame(elapsed, ours, top, topMs, tipItem, others, part, partMs)
 end
 
 local frameItems = 0   -- (item details that arrived since the last frame: GET_ITEM_INFO_RECEIVED)
+-- Our own frames over 100 ms by the game's count, with the most timed work in a frame around
+-- then (Frank's AH13, December 7: 135 of them, and nothing timed over 70 ms). The game's count
+-- may include what came before the reload, so counting starts from what it was then.
+local overStart, overLast, ownSlow = nil, nil, {}
+local secOurs, secTop, prevOurs, prevTop = 0, nil, 0, nil
+function ns.NoteOver(counts)
+  if not counts then return end
+  overStart = overStart or counts
+  local d = overLast and (counts[ADDON] or 0) - (overLast[ADDON] or 0) or 0
+  if d > 0 then
+    local ms, what = secOurs, secTop
+    if prevOurs > ms then ms, what = prevOurs, prevTop end
+    ownSlow[#ownSlow + 1] = { t = time(), n = d, ms = ms, what = what }
+    if #ownSlow > 8 then table.remove(ownSlow, 1) end
+  end
+  overLast = counts
+  prevOurs, prevTop, secOurs, secTop = secOurs, secTop, 0, nil
+end
+function ns.OverLines(counts)
+  local lines, out = {}, {}
+  for i, r in ipairs(ns.SlowSince(overStart, counts)) do
+    if i <= 5 then out[i] = ("%s %d"):format(r.name, r.n) end
+  end
+  local before = overStart and overStart[ADDON] or 0
+  lines[1] = "  Addons with the most frames over 100 ms since the reload (or /fl perf reset): "
+    .. (#out > 0 and table.concat(out, ", ") or "none") .. (before > 0 and ("; Forever Ledger %d before that"):format(before) or "")
+  for _, e in ipairs(ownSlow) do
+    lines[#lines + 1] = ("    %s: Forever Ledger %d; most timed work in one frame then %.0f ms%s"):format(
+      date("%H:%M:%S", e.t), e.n, e.ms, e.what and (" (" .. e.what .. ")") or "")
+  end
+  return lines
+end
+function ns.ResetOver(counts) overStart, overLast, ownSlow = counts, counts, {} end
 local overBase, overOld   -- (each addon's count of frames over 100 ms: a second ago at most, and the one before)
 local watch = CreateFrame("Frame")
 local lastTick   -- (our own clock at the last OnUpdate)
@@ -1032,6 +1065,7 @@ watch:SetScript("OnUpdate", function(_, elapsed)
       end)
     end
   end
+  if frameOurs > secOurs then secOurs, secTop = frameOurs, frameTop end
   frameOurs, frameTop, frameTopMs = 0, nil, 0
   framePart, framePartMs, frameTipItem = nil, 0, nil
   frameItems = 0
@@ -1040,7 +1074,9 @@ end)
 -- Every second: each addon's count of frames over 100 ms, for the freeze above.
 if C_AddOnProfiler and C_Timer and C_Timer.NewTicker then
   C_Timer.NewTicker(1, function()
-    if not loading then overOld, overBase = overBase, profilerAll("CountTimeOver100Ms") end
+    if loading then overLast = nil; return end   -- (a loading screen's slow frames aren't ours to explain)
+    overOld, overBase = overBase, profilerAll("CountTimeOver100Ms")
+    ns.NoteOver(overBase)
   end)
 end
 watch:RegisterEvent("LOADING_SCREEN_ENABLED")
@@ -1183,12 +1219,10 @@ function ns.FreezeLines(n)
       lines[#lines + 1] = "    " .. table.concat(parts, " ")
     end
   end
-  local over = profilerTop("CountTimeOver100Ms", 5)
-  if over and #over > 0 then
-    local out = {}
-    for i, r in ipairs(over) do out[i] = ("%s %d"):format(r.name, r.v) end
-    lines[#lines + 1] = "  Addons with the most frames over 100 ms this session: " .. table.concat(out, ", ")
-  elseif not over then
+  local over = profilerAll("CountTimeOver100Ms")
+  if over then
+    for _, line in ipairs(ns.OverLines(over)) do lines[#lines + 1] = line end
+  else
     lines[#lines + 1] = "  (This game client has no addon profiler, so other addons can't be named; Forever Ledger's share still shows.)"
   end
   return lines
@@ -1198,6 +1232,7 @@ function ns:PrintPerf(reset)
   if reset then
     ns.perf, ns.perfSince, ns.perfDetail = {}, GetTime(), {}
     if ns.db then ns.db.freezeLog = nil end
+    ns.ResetOver(profilerAll("CountTimeOver100Ms"))
     print(ns.PREFIX, "Timing and freezes reset. Play until it happens again, then /fl perf.")
     return
   end
