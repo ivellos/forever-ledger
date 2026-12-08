@@ -106,7 +106,10 @@ local badgeIds = {}
 -- shopping lists (owner, October 2: so someone working on a shopping list can't buy a
 -- flip by accident, and someone farming flips can just keep scrolling).
 -- Returns { flips = {...}, lists = {...} }.
-local UNREAD = 200
+-- Items the game hasn't been asked about this session: how many are looked at in full each
+-- time, and which have had their turn. Everyone gets one before anyone gets a second (Codex
+-- review, December 7: 200 the game never answers for kept the rest from ever being looked at).
+local unreadTurn = { max = 200, had = {} }
 local function buildQueue()
   local s = S()
   local market = ns.db.prices[ns.MarketKey()] or {}
@@ -154,9 +157,9 @@ local function buildQueue()
     -- seen too long ago (left out below anyway), or not under what a vendor pays. With a few
     -- function calls for each it took 30 ms a time, 70 at most (Frank's /fl perf, December 7).
     -- An item the game hasn't been asked about this session goes by its saved vendor price,
-    -- except UNREAD of them each time, which are looked at in full (that asks the game).
+    -- except 200 of them each time, in turn, which are looked at in full (that asks the game).
     local sells, saved, watched = ns.sellNow, ns.db.vendorSell, ns.db.watchItems or {}
-    local oldest, unread = time() - DROP_SECONDS, UNREAD
+    local oldest, unread, had = time() - DROP_SECONDS, unreadTurn.max, unreadTurn.had
     for id, rec in pairs(market) do
       local m, look = rec.m, false
       if m and not rec.none and (not rec.t or rec.t >= oldest) then
@@ -166,7 +169,7 @@ local function buildQueue()
         else
           local s = saved[id]
           look = not (s and s > 0 and s <= m)
-          if not look and unread > 0 then look, unread = true, unread - 1 end
+          if not look and unread > 0 and not had[id] then look, unread, had[id] = true, unread - 1, true end
         end
       end
       -- Watched items (Watched.lua) join the flips at your price.
@@ -184,6 +187,7 @@ local function buildQueue()
         end
       end
     end
+    if unread > 0 and next(had) then wipe(had) end   -- everyone has had a turn: from the start again
     for _, e in ipairs(byProfit(list)) do add("flips", e) end
   end
   lap("flips")

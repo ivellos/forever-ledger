@@ -248,3 +248,244 @@ T.test("Recipe capture: a bag change asks the game about no recipe once two look
   C_TradeSkillUI, ns.RefreshUI = old, oldRefresh
   if not ok then error(err, 0) end
 end)
+
+-- Codex reviews, November 30 to December 7.
+local PARTA, PARTB, MADE = 72731, 72732, 72733
+local function twoParts()
+  fresh()
+  for id, name in pairs({ [PARTA] = "Test Part A", [PARTB] = "Test Part B", [MADE] = "Test Machine" }) do
+    S.items[id] = { name = name, sell = id == MADE and 110 or 0, stack = 20 }
+  end
+  ns.db.vendorSell[MADE] = 110
+  ns.db.chars.x = { name = "Crafter Person", profs = { Engineering = { recipes = {
+    [21] = { n = "Test Part A", out = PARTA, oq = 1, r = { { FIBER, 1 } } },
+    [22] = { n = "Test Part B", out = PARTB, oq = 1, r = { { FIBER, 1 } } } } } } }
+  ns:ForgetRecipeIndex()
+end
+
+T.test("Profession window: one cheap listing isn't counted for two materials", function()
+  twoParts()
+  market()[PARTA] = { m = 1000, q = 10, t = time() }
+  market()[PARTB] = { m = 1000, q = 10, t = time() }
+  market()[FIBER] = { m = 1, q = 11, l = "1:1,100:11", t = time() }
+  ns:InvalidateValues(true)
+  local q = ns:RecipeQuote({ r = { { PARTA, 1 }, { PARTB, 1 } }, oq = 1, out = MADE, d = 3 }, { makeMats = true })
+  T.eq(q.cost, 101, "one fiber at 1c, the next at 100c")
+  T.eq(q.mats[1].cost + q.mats[2].cost, 101, "shared out over the two")
+  T.eq(q.mats[1].made, 1); T.eq(q.mats[2].made, 1)
+  T.eq(q.profit, 9)
+end)
+
+T.test("Profession window: one material without a price leaves the others their cost", function()
+  fresh()
+  market()[THREAD] = nil
+  ns:InvalidateValues(true)
+  local q = ns:RecipeQuote(SATCHEL)
+  T.eq(q.missing, THREAD); T.eq(q.cost, nil)
+  T.eq(q.mats[1].cost, 40); T.eq(q.mats[2].cost, nil)
+end)
+
+local function lines(list)
+  local out = {}
+  for _, e in ipairs(list.items) do out[#out + 1] = ("%d %s %d"):format(e.id, e.mode or "buy", e.qty or 1) end
+  table.sort(out)
+  return table.concat(out, ", ")
+end
+
+T.test("Profession window: part bought, part made goes on the list as both, again and again", function()
+  twoParts()
+  market()[PARTA] = { m = 1, q = 11, l = "1:1,1000:11", t = time() }
+  market()[FIBER] = { m = 100, q = 50, t = time() }
+  ns:InvalidateValues(true)
+  local recipe = { r = { { PARTA, 2 } }, oq = 1, out = MADE, d = 3, n = "Test Machine" }
+  local q = ns:RecipeQuote(recipe, { makeMats = true })
+  T.eq(q.cost, 101); T.eq(q.mats[1].bought, 1); T.eq(q.mats[1].made, 1)
+  local list = ns:CraftToShoppingList(MADE, 1, nil, recipe, q)
+  local both = ("%d buy 1, %d craft 1"):format(PARTA, PARTA)
+  T.eq(lines(list), both)
+  local mats = ns:ListMaterials(list)
+  T.eq(#mats, 1); T.eq(mats[1].id, FIBER); T.eq(mats[1].need, 1, "fiber for the one that's made")
+  -- Shared as text and read back: still both lines.
+  local ok = ns:ImportShoppingLists(ns:ExportShoppingList(list))
+  T.ok(ok)
+  local lists = ns:ShoppingLists()
+  T.eq(lines(lists[#lists]), both, "imported")
+  -- Everything bought, then one more craft: one more of each is wanted.
+  list.on = true
+  ns:NoteListPurchase(PARTA, 1); ns:NoteListPurchase(FIBER, 1)
+  ns:ListMaterials(list)
+  for _, e in ipairs(list.items) do T.ok(ns:ItemDone(e, list), "done") end
+  T.eq(ns:CraftToShoppingList(MADE, 1, list, recipe, q), list, "the same list again")
+  T.eq(lines(list), ("%d buy 2, %d craft 2"):format(PARTA, PARTA))
+  for _, e in ipairs(list.items) do
+    T.ok(not ns:ItemDone(e, list), "open again")
+    if e.mode ~= "craft" then T.eq(e.bought, 1, "what was bought still counts") end
+  end
+  mats = ns:ListMaterials(list)
+  T.eq(mats[1].need, 2); T.eq(mats[1].buy, 1, "one fiber more")
+end)
+
+T.test("Profession window: a list that makes the material out of this very item is refused", function()
+  twoParts()
+  ns.db.chars.x.profs.Engineering.recipes[21].r = { { MADE, 1 } }
+  ns:ForgetRecipeIndex()
+  local list = ns:NewShoppingList("Circle")
+  list.items[1] = { id = PARTA, mode = "craft", qty = 1 }
+  market()[PARTA] = { m = 1, q = 10, t = time() }
+  ns:InvalidateValues(true)
+  local recipe = { r = { { PARTA, 1 } }, oq = 1, out = MADE, d = 3 }
+  local got, err = ns:CraftToShoppingList(MADE, 1, list, recipe, ns:RecipeQuote(recipe))
+  T.eq(got, nil); T.ok(err); T.eq(#list.items, 1)
+end)
+
+T.test("Recipe capture: recipes the game hasn't got ready yet are waited for", function()
+  fresh()
+  wipe(S.timers)
+  local old, oldRefresh = C_TradeSkillUI, ns.RefreshUI
+  ns.RefreshUI = function() end
+  local asked, ready, mats = 0, { [990021] = true }, { [990021] = true, [990022] = true }
+  C_TradeSkillUI = {
+    GetBaseProfessionInfo = function() return { professionName = "Waitcraft", professionID = 998, skillLevel = 100, maxSkillLevel = 300 } end,
+    GetAllRecipeIDs = function() return { 990021, 990022 } end,
+    GetRecipeInfo = function(id) asked = asked + 1; return ready[id] and { name = "Wait " .. id, relativeDifficulty = 0, learned = true } or nil end,
+    GetRecipeSchematic = function(id)
+      return mats[id] and { outputItemID = SACK, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+        { reagents = { { itemID = CLOTH } }, quantityRequired = 4 } } } or nil
+    end,
+  }
+  local ok, err = pcall(function()
+    local profs = ns:GetChar().profs
+    profs.Waitcraft = { recipes = { [990022] = { n = "Saved before", r = { { CLOTH, 4 } } } } }
+    for _ = 1, 3 do ns:CaptureTradeSkill() end
+    T.ok(profs.Waitcraft.recipes[990021], "the ready one is saved")
+    T.eq(profs.Waitcraft.recipes[990022].n, "Saved before", "the other keeps what was saved")
+    asked = 0
+    ns:CaptureTradeSkill()
+    T.eq(asked, 1, "only the missing one is asked about")
+    ready[990022], mats[990022] = true, nil
+    ns:CaptureTradeSkill()
+    T.eq(#profs.Waitcraft.recipes[990022].r, 1, "known, its materials not yet: the saved ones stay")
+    mats[990022] = true
+    ns:CaptureTradeSkill(); ns:CaptureTradeSkill()
+    T.eq(profs.Waitcraft.recipes[990022].n, "Wait 990022", "all there: read from the game")
+    T.eq(profs.Waitcraft.recipeCount, 2)
+    ns:CaptureTradeSkill()
+    asked = 0
+    ns:CaptureTradeSkill()
+    T.eq(asked, 0, "and then nothing more is asked")
+    T.ok(T.runTimers() < 50, "our own looks end")
+  end)
+  C_TradeSkillUI, ns.RefreshUI = old, oldRefresh
+  if not ok then error(err, 0) end
+end)
+
+T.test("Profession window: a hidden recipe name isn't looked into", function()
+  fresh()
+  local real = issecretvalue
+  issecretvalue = function(v) return v == "Hidden Recipe" end
+  local ok, li = pcall(function() return ns:RecipeLearnInfo(nil, "Hidden Recipe") end)
+  issecretvalue = real
+  assert(ok, li)
+  T.eq(li.source, nil); T.eq(li.item, nil)
+end)
+
+-- A window with its strip of tabs: frames with a place on the screen and a parent.
+local function screen()
+  local function frame(parent, left, top, w, h)
+    local f = { kids = {}, parent = parent, left = left, top = top, w = w, h = h, shown = true }
+    function f:GetChildren() return unpack(self.kids) end
+    function f:GetNumChildren() return #self.kids end
+    function f:GetParent() return self.parent end
+    function f:GetLeft() return self.left end
+    function f:GetTop() return self.top end
+    function f:GetBottom() return self.top - self.h end
+    function f:GetRight() return self.left + self.w end
+    function f:GetWidth() return self.w end
+    function f:GetHeight() return self.h end
+    function f:IsShown() return self.shown end
+    f.IsVisible = f.IsShown
+    function f:GetName() return nil end
+    function f:SetSize(a, b) self.w, self.h = a, b end
+    function f:GetNumPoints() return self.point and 1 or 0 end
+    function f:ClearAllPoints() self.point = nil end
+    function f:SetPoint(_, rel, _, x, y) self.point = { rel, x, y }; self.left, self.top = rel.left + x, rel.top + y end
+    function f:GetPoint() return "TOPLEFT", self.parent end
+    function f:GetRegions() end
+    if parent then parent.kids[#parent.kids + 1] = f end
+    return f
+  end
+  local pf = frame(nil, 100, 700, 700, 600)
+  local bar = frame(pf, 800, 700, 1, 600)
+  bar.Tabs, bar.selTab = {}, 0
+  pf.ProfessionsOverviewTab = frame(bar, 800, 650, 36, 36)
+  pf.Professions1Tab = frame(bar, 800, 602, 36, 36)
+  local coin = frame(bar, 0, 0, 36, 36)
+  bar.Tabs[3] = coin
+  return pf, bar, coin, frame
+end
+local function onScreen(fn)
+  local C = ns._craftTest
+  local realPf, realBar, realUI = ProfessionsFrame, ProfessionsFrameTabSideBar, UIParent
+  local pf, bar, coin, frame = screen()
+  ProfessionsFrame, ProfessionsFrameTabSideBar, UIParent = pf, bar, frame(nil, 0, 1000, 1900, 1000)
+  C.setTab(coin)
+  wipe(S.timers)
+  local ok, err = pcall(fn, C, pf, bar, coin, frame)
+  C.setTab(nil)
+  ProfessionsFrame, ProfessionsFrameTabSideBar, UIParent = realPf, realBar, realUI
+  wipe(S.timers)
+  assert(ok, err)
+end
+
+T.test("Profession window: the coin stands above the game's tabs, and not over another addon's", function()
+  onScreen(function(C, _, bar, coin)
+    C.placeTab(bar, true)
+    T.eq(coin.top, 694, "above the top tab")
+    T.eq(coin.left, 800)
+  end)
+  -- Its left edge is well left of the column, but it lies over it.
+  onScreen(function(C, pf, bar, coin, frame)
+    frame(pf, 785, 694, 36, 36)
+    C.placeTab(bar, true)
+    T.eq(coin.top, 602 - 48, "under the game's tabs instead")
+  end)
+  -- A few pixels over the edge (the window's own buttons) don't count.
+  onScreen(function(C, pf, bar, coin, frame)
+    frame(pf, 780, 694, 24, 24)
+    C.placeTab(bar, true)
+    T.eq(coin.top, 694)
+  end)
+  -- Higher than the strip's top, as the coin itself may be.
+  onScreen(function(C, pf, bar, coin, frame)
+    pf.ProfessionsOverviewTab.top, pf.Professions1Tab.top = 662, 614
+    frame(pf, 800, 706, 36, 36)
+    C.placeTab(bar, true)
+    T.eq(coin.top, 614 - 48)
+  end)
+  -- Inside another frame on the strip.
+  onScreen(function(C, _, bar, coin, frame)
+    frame(frame(bar, 800, 700, 1, 600), 800, 694, 36, 36)
+    C.placeTab(bar, true)
+    T.eq(coin.top, 602 - 48)
+  end)
+end)
+
+T.test("Profession window: a tab another addon adds or shows later moves the coin", function()
+  onScreen(function(C, pf, bar, coin, frame)
+    C.watchTab()
+    T.eq(coin.top, 694)
+    local late = frame(pf, 800, 694, 36, 36)
+    C.watchTab(); T.runTimers()
+    T.eq(coin.top, 554, "added: seen at the next look")
+    late.shown = false
+    S.now = S.now + 5
+    C.watchTab(); T.runTimers()
+    T.eq(coin.top, 694, "hidden again: seen within a few seconds")
+    late.shown = true
+    C.watchTab(); T.runTimers()
+    T.eq(coin.top, 694, "not looked for every second")
+    S.now = S.now + 5
+    C.watchTab(); T.runTimers()
+    T.eq(coin.top, 554)
+  end)
+end)

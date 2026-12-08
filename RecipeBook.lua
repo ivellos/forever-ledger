@@ -172,8 +172,9 @@ function ns:CaptureRecipeBook(profName)
       if not skip or not out then
         local ok, info = pcall(TS.GetRecipeInfo, id)
         if ok and type(info) == "table" and info.name then
-          rec = ns:ReadRecipe(id, info)
-          out = out or rec.out
+          local read, ready = ns:ReadRecipe(id, info)
+          if ready then rec = read end   -- (without its materials it would stay so in the book)
+          out = out or read.out
         end
       end
       local named = {}
@@ -182,7 +183,10 @@ function ns:CaptureRecipeBook(profName)
       if only == profName then skip = false elseif only then skip = true end
       if not skip and not rec then
         local ok, info = pcall(TS.GetRecipeInfo, id)
-        if ok and type(info) == "table" and info.name then rec = ns:ReadRecipe(id, info) end
+        if ok and type(info) == "table" and info.name then
+          local read, ready = ns:ReadRecipe(id, info)
+          if ready then rec = read end
+        end
       end
       if not skip and rec then
         book[id] = { n = rec.n, out = rec.out, oq = rec.oq, r = rec.r }

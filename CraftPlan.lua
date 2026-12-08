@@ -30,6 +30,10 @@ local _, ns = ...
 -- need = { [id] = units }. Returns total copper (nil if something can't be had) and the
 -- plan: { [id] = { owned = n, bought = n, boughtCost = c, vendor = n, vendorCost = c,
 --   made = n, top = highest AH price paid } }.
+-- opts.each = { { id, units }, ... }, in place of need: one plan for all of them, in that
+-- order, with what each came to as a third result: { { cost (nil: can't be had), bought,
+-- vendor, made (units of it not bought) }, ... }. The total is nil if any can't be had; the
+-- others still get their cost.
 ---------------------------------------------------------------------------
 local MAX_DEPTH = 4
 local EMPTY = {}
@@ -184,6 +188,21 @@ function ns.CraftPlan(need, sourceOf, opts)
       end
     end
     return total
+  end
+
+  if opts.each then
+    local sum, all, rows = 0, true, {}
+    for i, r in ipairs(opts.each) do
+      local id, n = r[1], r[2]
+      local e = entry(id)
+      local bought, vendor = e.bought, e.vendor   -- (so far, for another material)
+      local c = take(id, n, 0)
+      local row = { cost = c and math.floor(c + 0.5), bought = e.bought - bought, vendor = e.vendor - vendor }
+      row.made = c and math.max(0, n - row.bought - row.vendor) or 0
+      rows[i] = row
+      if c then sum = sum + c else all = false end
+    end
+    return all and math.floor(sum + 0.5) or nil, plan, rows
   end
 
   local total = 0

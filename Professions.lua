@@ -186,10 +186,12 @@ end
 ---------------------------------------------------------------------------
 -- Recipes, captured whenever a profession window is open
 ---------------------------------------------------------------------------
+-- Also returns false while the game hasn't got its materials ready.
 function ns:ReadRecipe(id, info)
   local T = C_TradeSkillUI
-  local rec = { n = info.name, d = info.relativeDifficulty, r = {} }
+  local rec = { n = ns.Readable(info.name), d = info.relativeDifficulty, r = {} }
   local s = safe(T.GetRecipeSchematic, id, false)
+  local ready = type(s) == "table" or not T.GetRecipeSchematic
   if type(s) == "table" then
     rec.out = s.outputItemID
     if s.quantityMin then rec.oq = ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2 end
@@ -212,7 +214,7 @@ function ns:ReadRecipe(id, info)
   end
   if rec.out then ns:RememberItem(rec.out) end
   for _, r in ipairs(rec.r) do ns:RememberItem(r[1]) end
-  return rec
+  return rec, ready
 end
 
 local lastCapture = {}   -- [profName] = what the last capture saw (skill, recipes learned)
@@ -221,6 +223,17 @@ local lastCapture = {}   -- [profName] = what the last capture saw (skill, recip
 -- change) asks the game about no recipe (a player on Discord, December 7: the profession
 -- window used a lot of CPU with the auction house open).
 local settled = {}
+-- [profName] = { [recipeID] = "info" or "mats" }: recipes the game hadn't got ready at the last
+-- capture. What was saved for them stays, and a list update (or one of a few looks of our own)
+-- asks about just these until one is there (Codex review, December 7: two looks at a half ready
+-- list agreed, and the rest was left out until the window opened again).
+local waiting = {}
+local looks, LOOKS, queueCapture = 0, 5, nil
+local function lookAgain()
+  if looks >= LOOKS then return end
+  looks = looks + 1
+  C_Timer.After(2, function() queueCapture() end)
+end
 function ns:CaptureTradeSkill()
   local T = C_TradeSkillUI
   if not T or not ns.db then return end
@@ -245,24 +258,40 @@ function ns:CaptureTradeSkill()
   local ids = safe(T.GetAllRecipeIDs)
   if type(ids) ~= "table" or #ids == 0 then return end
   local quick = ("%s:%s:%d"):format(tostring(rank), tostring(maxRank), #ids)
-  if settled[profName] == quick then return end
+  if settled[profName] == quick then
+    if not waiting[profName] then return end
+    local came = false
+    for id, what in pairs(waiting[profName]) do
+      local got
+      if what == "info" then got = safe(T.GetRecipeInfo, id) else got = safe(T.GetRecipeSchematic, id, false) end
+      if type(got) == "table" then came = true; break end
+    end
+    if not came then lookAgain(); return end
+    lastCapture[profName] = nil
+  end
 
-  local learned = {}
+  local learned, missing, missed = {}, {}, 0
   for _, id in ipairs(ids) do
     local info = safe(T.GetRecipeInfo, id)
-    if type(info) == "table" and info.learned then learned[#learned + 1] = { id, info } end
+    if type(info) ~= "table" then missing[id], missed = "info", missed + 1
+    elseif info.learned then learned[#learned + 1] = { id, info } end
   end
   -- The game sends a list update after every craft (bags changed). Nothing to save then,
   -- and redrawing the window each time made the Deals tab stutter while crafting
   -- (/fl perf, October 3: 261 redraws in 7 minutes making Minor Wizard Oil).
-  local sig = ("%s:%s:%s:%d"):format(profName, tostring(rank), tostring(maxRank), #learned)
-  if lastCapture[profName] == sig then settled[profName] = quick; return end
+  local sig = ("%s:%s:%s:%d:%d"):format(profName, tostring(rank), tostring(maxRank), #learned, missed)
+  if lastCapture[profName] == sig then
+    settled[profName] = quick
+    if waiting[profName] then lookAgain() end
+    return
+  end
   lastCapture[profName] = sig
   settled[profName] = nil
 
   local c = ns:GetChar()
   local p = c.profs[profName] or { recipes = {} }
   c.profs[profName] = p
+  local before = p.recipes or {}
   p.recipes = {}
   if rank and rank > 0 then p.rank = rank end
   if maxRank and maxRank > 0 then p.max = maxRank end
@@ -270,9 +299,16 @@ function ns:CaptureTradeSkill()
 
   local count = 0
   for _, l in ipairs(learned) do
-    local rec = ns:ReadRecipe(l[1], l[2])
-    if rec then p.recipes[l[1]] = rec; count = count + 1 end
+    local id = l[1]
+    local rec, ready = ns:ReadRecipe(id, l[2])
+    if not ready then missing[id], rec = "mats", before[id] or rec end
+    if rec then p.recipes[id] = rec; count = count + 1 end
   end
+  for id, what in pairs(missing) do
+    if what == "info" and before[id] then p.recipes[id] = before[id]; count = count + 1 end
+  end
+  waiting[profName] = next(missing) and missing or nil
+  if waiting[profName] then lookAgain() end
   p.recipeCount = count
   if ns.CaptureRecipeBook then ns:CaptureRecipeBook(profName) end
   if count ~= (p.lastAnnounced or -1) then
@@ -285,7 +321,7 @@ function ns:CaptureTradeSkill()
 end
 
 local pendingCapture = false
-local function queueCapture()
+queueCapture = function()
   if pendingCapture then return end
   pendingCapture = true
   C_Timer.After(0.6, function()
@@ -293,7 +329,7 @@ local function queueCapture()
     ns:CaptureTradeSkill()
   end)
 end
-local function captureAgain() settled = {}; queueCapture() end
+local function captureAgain() settled, looks = {}, 0; queueCapture() end
 ns:On("TRADE_SKILL_SHOW", captureAgain)
 ns:On("TRADE_SKILL_LIST_UPDATE", queueCapture)
 ns:On("TRADE_SKILL_DATA_SOURCE_CHANGED", captureAgain)

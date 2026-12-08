@@ -1287,6 +1287,13 @@ T.test("Buy queue: the flips list looks closely only at items that can be one", 
     T.eq(looked[960301], 1, "saved vendor price over the cheapest")
     T.eq(looked[960302], 1, "no saved price")
     T.eq(n, 202)
+    -- The game never answers for these: the other 100 still get their turn, then all again
+    -- (Codex review, December 7).
+    Q.buildQueue()
+    for id = 960001, 960300 do T.eq(looked[id], 1, "each looked at once, item " .. id) end
+    Q.buildQueue()
+    Q.buildQueue()
+    for id = 960001, 960300 do T.ok(looked[id] >= 2, "and a second round, item " .. id) end
   end)
   ns.db.prices[key], ns.VendorFlip, buyQueue.view = realMarket, realFlip, realView
   ns.db.watchItems[WATCHED] = nil

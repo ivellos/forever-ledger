@@ -995,6 +995,12 @@ local frameItems = 0   -- (item details that arrived since the last frame: GET_I
 -- may include what came before the reload, so counting starts from what it was then.
 local overStart, overLast, ownSlow = nil, nil, {}
 local secOurs, secTop, prevOurs, prevTop = 0, nil, 0, nil
+-- Work from before a reset or during a loading screen isn't what made a later frame slow
+-- (Codex review, December 7).
+local function clearSlowTimes()
+  secOurs, secTop, prevOurs, prevTop = 0, nil, 0, nil
+  frameOurs, frameTop, frameTopMs = 0, nil, 0
+end
 function ns.NoteOver(counts)
   if not counts then return end
   overStart = overStart or counts
@@ -1022,7 +1028,10 @@ function ns.OverLines(counts)
   end
   return lines
 end
-function ns.ResetOver(counts) overStart, overLast, ownSlow = counts, counts, {} end
+function ns.ResetOver(counts)
+  overStart, overLast, ownSlow = counts, counts, {}
+  clearSlowTimes()
+end
 local overBase, overOld   -- (each addon's count of frames over 100 ms: a second ago at most, and the one before)
 local watch = CreateFrame("Frame")
 local lastTick   -- (our own clock at the last OnUpdate)
@@ -1065,7 +1074,7 @@ watch:SetScript("OnUpdate", function(_, elapsed)
       end)
     end
   end
-  if frameOurs > secOurs then secOurs, secTop = frameOurs, frameTop end
+  if not loading and frameOurs > secOurs then secOurs, secTop = frameOurs, frameTop end
   frameOurs, frameTop, frameTopMs = 0, nil, 0
   framePart, framePartMs, frameTipItem = nil, 0, nil
   frameItems = 0
@@ -1090,7 +1099,11 @@ watch:SetScript("OnEvent", function(_, event)
     -- (A few seconds more: the first frames after a loading screen are slow for everyone.
     -- Not if another loading screen began meanwhile.)
     local seq = loadingSeq
-    C_Timer.After(5, function() if seq == loadingSeq then loading = false end end)
+    C_Timer.After(5, function()
+      if seq ~= loadingSeq then return end
+      loading = false
+      clearSlowTimes()
+    end)
   else
     loading = true
   end

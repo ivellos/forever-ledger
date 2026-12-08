@@ -116,15 +116,18 @@ end
 -- Adds an item, or updates it if the list has it already. Returns the entry.
 -- suffix: one version of a gear item, "of the Monkey" (any level); the same item can
 -- be on a list once per version.
-function ns:AddToShoppingList(list, id, max, qty, suffix)
+-- mode: "buy" or "craft" for that line only (a list can buy some of an item and craft the
+-- rest, on two lines); nil: the first line with the item.
+function ns:AddToShoppingList(list, id, max, qty, suffix, mode)
   for _, e in ipairs(list.items) do
-    if e.id == id and e.suffix == suffix then
+    if e.id == id and e.suffix == suffix and (mode == nil or (e.mode == "craft") == (mode == "craft")) then
       if max ~= nil then ns:SetListItemPrice(e, max) end
       if qty then e.qty = qty end
       return e
     end
   end
-  local e = { id = id, max = max or 0, qty = qty, suffix = suffix, src = max ~= nil and "you" or "usual", offSet = max == 0 or nil }
+  local e = { id = id, max = max or 0, qty = qty, suffix = suffix, src = max ~= nil and "you" or "usual", offSet = max == 0 or nil,
+    mode = mode == "craft" and "craft" or nil }
   list.items[#list.items + 1] = e
   return e
 end
@@ -254,7 +257,10 @@ end
 -- Adds to what the list already wants; automatic limits are the usual price plus the
 -- list's allowance, typed ones stay. list nil: a new list named after the item.
 -- recipe: the recipe to use ({ r, n }; the profession window's, which may make no item:
--- id nil), else the one RecipeFor picks. quote: its RecipeQuote, to set made materials to Craft.
+-- id nil), else the one RecipeFor picks. quote: its RecipeQuote for that many crafts: what it
+-- makes goes on a Craft line, what it buys on a Buy line, both for a material it gets both ways
+-- (Codex review, November 30: one made unit turned the whole amount to Craft, which cost more
+-- than the panel said, and adding to that list again was refused).
 function ns:CraftToShoppingList(id, crafts, list, recipe, quote)
   crafts = tonumber(crafts) or 1
   if crafts ~= crafts or crafts < 1 or crafts > 10000 or crafts ~= math.floor(crafts) then
@@ -271,28 +277,47 @@ function ns:CraftToShoppingList(id, crafts, list, recipe, quote)
     for _, e in ipairs(list.items) do
       for _, r in ipairs(recipe.r) do
         if e.id == r[1] and not e.suffix and e.mode == "craft" then
-          return nil, "This list crafts one of these materials. Choose another list, or make a new one."
+          -- With a quote the two kinds go on lines of their own; only a list that crafts the
+          -- material out of this very item would go round in circles.
+          local circle = not quote
+          for _, p in ipairs(quote and id and (ns:RecipeFor(e.id) or {}).r or {}) do if p[1] == id then circle = true end end
+          if circle then return nil, "This list crafts one of these materials. Choose another list, or make a new one." end
         end
       end
     end
   end
   list = list or ns:NewShoppingList(name)
-  -- (The profession window, Make the materials: the ones worth making are set to Craft,
-  -- so the list wants their own materials.)
-  local made = {}
-  for _, m in ipairs(quote and quote.mats or {}) do if (m.made or 0) > 0 then made[m.id] = true end end
-  for _, r in ipairs(recipe.r) do
+  -- What the list's Craft lines needed before this: a material already bought in full is
+  -- wanted again for the crafts added now, less what was bought.
+  local neededBefore = {}
+  for _, m in ipairs((ns:ListMaterials(list))) do neededBefore[m.id] = m.need end
+  local function add(itemID, qty, mode)
     local old
-    for _, e in ipairs(list.items) do if e.id == r[1] and not e.suffix then old = e; break end end
-    local completed = old and old.done and math.max(old.bought or 0, old.qty or 1)
-    local e = ns:AddToShoppingList(list, r[1], nil, (old and (old.qty or 1) or 0) + (r[2] or 1) * crafts)
+    for _, e in ipairs(list.items) do
+      if e.id == itemID and not e.suffix and (e.mode == "craft") == (mode == "craft") then old = e; break end
+    end
+    local completed = old and old.done and mode ~= "craft" and math.max(old.bought or 0, old.qty or 1)
+    local e = ns:AddToShoppingList(list, itemID, nil, (old and (old.qty or 1) or 0) + qty, nil, mode)
     if sourceOf(e) ~= "you" then
       e.max, e.src = ns:AutomaticListItemPrice(list, e)
       if e.src == "usual" then e.usualAllowance = ns:ListAllowance(list) end
     end
     if completed then e.bought = completed end
     e.done = nil
-    if made[r[1]] and ns:RecipeFor(r[1]) then e.mode = "craft" end
+    for _, p in ipairs(mode == "craft" and ns:RecipeFor(itemID).r or {}) do
+      if list.matDone and list.matDone[p[1]] then
+        list.matBought = list.matBought or {}
+        list.matBought[p[1]] = math.max(list.matBought[p[1]] or 0, neededBefore[p[1]] or 0)
+        list.matDone[p[1]] = nil
+      end
+    end
+  end
+  for i, r in ipairs(recipe.r) do
+    local units = (r[2] or 1) * crafts
+    local m = quote and quote.crafts == crafts and quote.mats[i]
+    local make = m and m.id == r[1] and ns:RecipeFor(r[1]) and math.min(m.made or 0, units) or 0
+    if units > make then add(r[1], units - make, "buy") end
+    if make > 0 then add(r[1], make, "craft") end
   end
   for i, l in ipairs(ns:ShoppingLists()) do if l == list then ns:SelectShoppingList(i); break end end
   ns:Print(("Added the materials for %d %s of %s to shopping list \"%s\". Check Want and Up to there (/fl lists)."):format(
@@ -579,8 +604,7 @@ function ns:ImportShoppingLists(text)
           elseif f:match("^max%s") then max = ns.ParseMoneyLoose(f:match("^max%s+(.+)$"), "g") end
         end
         if max or qty or craft or anyQty then buying = true end
-        local e = ns:AddToShoppingList(list, id, max, qty, suffix)
-        if craft then e.mode = "craft" end
+        local e = ns:AddToShoppingList(list, id, max, qty, suffix, craft and "craft" or "buy")
         if anyQty then e.anyQty = true end
         items = items + 1
       else

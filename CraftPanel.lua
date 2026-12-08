@@ -78,13 +78,17 @@ function ns:RecipeQuote(recipe, opts)
     if not s then s = matSource(id, opts.makeMats); sources[id] = s end
     return s
   end
-  -- Each material on its own plan: the cheap end of its ladder, a vendor, or a batch made.
-  local total = 0
-  for _, r in ipairs(recipe.r) do
+  -- One plan for all the materials: the cheap end of each ladder, a vendor, or a batch made,
+  -- and no listing counted for two of them (Codex review, November 30: two materials made
+  -- from the same one both took its single cheap listing).
+  local want = {}
+  for i, r in ipairs(recipe.r) do want[i] = { r[1], (r[2] or 1) * n } end
+  local total, _, each = ns.CraftPlan(nil, src, { each = want })
+  for i, r in ipairs(recipe.r) do
     local id, qty = r[1], r[2] or 1
-    local cost, plan = ns.CraftPlan({ [id] = qty * n }, src)
-    local e = plan and plan[id]
-    local m = { id = id, qty = qty, cost = cost, bought = e and e.bought or 0, vendor = e and e.vendor or 0, made = e and e.made or 0 }
+    local e = each[i]
+    local cost = e.cost
+    local m = { id = id, qty = qty, cost = cost, bought = e.bought, vendor = e.vendor, made = e.made }
     if opts.withHave then
       local b, k, a = ns:ItemLocations(id)
       m.have = b + k + a
@@ -108,7 +112,7 @@ function ns:RecipeQuote(recipe, opts)
       end
     end
     q.mats[#q.mats + 1] = m
-    if cost then total = total + cost else q.missing = q.missing or id end
+    if not cost then q.missing = q.missing or id end
   end
   if not q.missing then q.cost = total / n end
 
@@ -165,11 +169,11 @@ end
 -- cheapest listed). { skill, source, item, cost }.
 function ns:RecipeLearnInfo(recipeID, name)
   local info = {}
-  name = ns.Readable and ns.Readable(name) or name
+  name = ns.Readable(name)
   local fc = recipeID and foreverEntry(recipeID)
-  local classic = type(name) == "string" and ns.CLASSIC_RECIPES and ns.CLASSIC_RECIPES[name:lower()]
+  local classic = name and ns.CLASSIC_RECIPES and ns.CLASSIC_RECIPES[name:lower()]
   info.skill = (fc and fc.learn) or (classic and classic.skill)
-  if type(name) == "string" then
+  if name then
     info.source = ns.RecipeBestSource and ns.RecipeBestSource(name)
     info.item = (classic and classic.item) or (ns.RecipeItemFor and ns.RecipeItemFor(name))
   end
@@ -219,11 +223,13 @@ local function gameRecipe(recipeID)
   if type(info) ~= "table" then return end
   local rec = recipes[recipeID]
   if not rec then
-    rec = ns:ReadRecipe(recipeID, info)
+    local ready
+    rec, ready = ns:ReadRecipe(recipeID, info)
+    if not ready then return end   -- (no materials yet would look like a free craft: asked again next time)
     recipes[recipeID] = rec
   end
   rec.id, rec.d, rec.learned, rec.skillUps, rec.icon = recipeID, info.relativeDifficulty, info.learned, info.numSkillUps, info.icon
-  rec.n = rec.n or info.name
+  rec.n = rec.n or ns.Readable(info.name)
   return rec
 end
 
@@ -410,7 +416,8 @@ local function quoteFor(recipeID)
   local q = quotes[recipeID]
   if q == nil then
     local rec = gameRecipe(recipeID)
-    q = rec and ns:RecipeQuote(rec, quoteWith) or false
+    if not rec then return end
+    q = ns:RecipeQuote(rec, quoteWith) or false
     quotes[recipeID] = q
   end
   return q or nil
@@ -1017,8 +1024,9 @@ local function fillRecipe(v, recipeID)
     T:Font(r.name, 11)
     r.name:SetText(("%d x %s"):format(m.qty * n, ns.ItemName(m.id) or ("item " .. m.id)))
     r.have:SetText(m.have and m.have > 0 and tostring(m.have) or "")
-    local making = m.made > 0
-    r.buy:SetText(money(m.buyCost, making))
+    -- (Part bought, part made: both lit; the hover says how many of each.)
+    local making, buying = m.made > 0, m.bought + m.vendor > 0
+    r.buy:SetText(money(m.buyCost, making and not buying))
     if m.vendor > 0 and m.bought == 0 and not making then r.buy:SetText(money(m.buyCost) .. GRAY .. " v|r") end
     r.make:SetText(m.makeCost and money(m.makeCost, not making) or "")
     put(r, nil, true)
@@ -1443,24 +1451,28 @@ end
 -- Looked for among the window's own parts, the strip's and the screen's, which is where addons
 -- put such tabs. (Until December 7 every frame in the game was checked, up to 30,000, about
 -- ten times at each opening: slow with many addons.)
+-- A frame counts when it lies over the column by more than a few pixels, wherever its own edge
+-- is (Codex review, December 2: one 15 pixels to the left was missed and the coin went over it).
+local OVERHANG = 6
 local function columnFrames(left, right, top, bottom)
-  local found, seen = {}, {}
+  local found, checked, walked = {}, {}, {}
   local function check(f)
-    if f == tab or f == panel or f == ProfessionsFrame or not f:IsVisible() then return end
+    if f == tab or f == panel or f == ProfessionsFrame or f == ProfessionsFrame.CloseButton or not f:IsVisible() then return end
     local l, t, w, h = f:GetLeft(), f:GetTop(), f:GetWidth(), f:GetHeight()
-    if l and t and l >= left and l <= right and t <= top + 4 and t >= bottom
-      and w > 20 and w < 80 and h > 20 and h < 80 then
+    if l and t and w > 20 and w < 80 and h > 20 and h < 80
+      and l + w > left + OVERHANG and l < right - OVERHANG and t - h < top - 1 and t > bottom then
       found[#found + 1] = f
     end
   end
+  -- (A frame met at the last level is gone into again when the strip, which is one of the
+  -- window's parts, reaches further: Codex review, December 7.)
   local function children(parent, levels)
+    if (walked[parent] or 0) >= levels then return end
+    walked[parent] = levels
     local ok, list = pcall(function() return { parent:GetChildren() } end)
     for _, f in ipairs(ok and list or {}) do
-      if not seen[f] then
-        seen[f] = true
-        pcall(check, f)
-        if levels > 1 and f ~= panel and f ~= tab then children(f, levels - 1) end
-      end
+      if not checked[f] then checked[f] = true; pcall(check, f) end
+      if levels > 1 and f ~= panel and f ~= tab then children(f, levels - 1) end
     end
   end
   children(ProfessionsFrame, 2)
@@ -1497,7 +1509,7 @@ coverOthers = function()
   if not (right and top and bottom and panel) then return end
   local strata, level = panel:GetFrameStrata(), pf:GetFrameLevel() + 20
   local seen = 0
-  for _, f in ipairs(columnFrames(right - 4, right + 90, top + 4, bottom - 60)) do
+  for _, f in ipairs(columnFrames(right + 1, right + 97, top, bottom - 60)) do
     local p, ours = f, false
     for _ = 1, 12 do
       if not p then break end
@@ -1520,6 +1532,13 @@ end
 -- while the strip is beside the window, anything else there too (Frank's Forever Recipe
 -- Book and What Can I Train? tabs stay beside the window when the strip moves, so at a
 -- panel's edge ours goes straight under the strip's tabs, with no gap).
+local ROOM_ABOVE = 6   -- the coin may stand this far over the window's top edge: nothing is there
+-- What stands where the coin could go while the strip is beside the window.
+local function coinColumn(bar, x, size)
+  local left = (bar:GetLeft() or 0) + x
+  return columnFrames(left, left + (tab.dressW or size), (bar:GetTop() or 0) + ROOM_ABOVE, (ProfessionsFrame:GetBottom() or 0) - 60)
+end
+
 -- The coin tab dressed like the game's tabs (Frank, December 2: "the same size/border as the other
 -- icons"): their textures are read from the tabs themselves, nothing copied by hand. A texture the
 -- same on most tabs is the frame's art; the one different on every tab is the icon; the tab that
@@ -1604,12 +1623,18 @@ local function dressTab(shown)
       end
     end
   end
-  local lit, normal
-  for i = 1, #tabs do
+  -- The one the game says is picked; else the only one that differs. With several, one may just
+  -- have art of its own (Codex review, December 2), so the coin gets its glow instead.
+  local lit, normal, differ, picked, nPicked = nil, nil, 0, nil, 0
+  for i, t in ipairs(tabs) do
+    local ok, on = pcall(function() return t.GetChecked and t:GetChecked() end)
+    on = ok and on == true
     if (diffs[i] or 0) > 0 then
-      if not lit or diffs[i] > diffs[lit] then lit = i end
-    elseif not normal then normal = i end
+      lit, differ = i, differ + 1
+      if on then picked, nPicked = i, nPicked + 1 end
+    elseif not normal and not on then normal = i end
   end
+  if nPicked == 1 then lit = picked elseif differ > 1 then lit = nil end
   if not normal then tab.dressNote = "not copied (no tab like the others)"; return end
   -- Our own plain look goes; the game's art comes in.
   for _, r in ipairs(tab.plain or {}) do r:Hide() end
@@ -1647,7 +1672,10 @@ end
 
 -- The coin's last moves, for /fl api (Frank, December 3: it still moved on profession switches).
 local coinMoves = {}
+local lastNote
 local function noteMove(text)
+  if text == lastNote then return end   -- (looked at again and again while the window is open)
+  lastNote = text
   coinMoves[#coinMoves + 1] = ("%.1f %s"):format(GetTime and (GetTime() % 1000) or 0, text)
   if #coinMoves > 8 then table.remove(coinMoves, 1) end
 end
@@ -1674,7 +1702,7 @@ placeTab = function(bar, settled)
       if isGame then
         if not first or tp > first then first = tp end
       elseif not game[t] and not game[t:GetParent() or 0] then
-        others[#others + 1] = { f = t, top = tp, bottom = tp - (t:GetHeight() or 0) }
+        others[#others + 1] = { f = t, top = tp, bottom = tp - (t:GetHeight() or 0) }   -- (from the strip's top)
       end
     end
   end
@@ -1684,12 +1712,16 @@ placeTab = function(bar, settled)
   end
   local _, rel = bar:GetPoint(1)
   if rel == ProfessionsFrame then
-    local left = (bar:GetLeft() or 0) + x
-    for _, f in ipairs(columnFrames(left - 12, left + 12, barTop, (ProfessionsFrame:GetBottom() or 0) - 60)) do
-      consider(f)
+    for _, f in ipairs(coinColumn(bar, x, size)) do consider(f) end
+  end
+  local height = tab.dressH or size
+  tab:SetSize(tab.dressW or size, height)
+  -- What the coin would lie over with its top at y, or nil.
+  local function inTheWay(y)
+    for _, o in ipairs(others) do
+      if o.top > y - height + 1 and o.bottom < y - 1 then return o end
     end
   end
-  tab:SetSize(tab.dressW or size, tab.dressH or size)
   -- Once placed, a move waits a moment and happens only if it still holds then: while the
   -- game switches professions its tabs stand somewhere else for a frame or two.
   local function apply(y, where)
@@ -1714,14 +1746,13 @@ placeTab = function(bar, settled)
   -- Above the game's top tab when there's room and nothing else is in that spot (Frank,
   -- December 1): then it stays put whatever the other addons put under the tabs.
   if first then
-    local y = first + size + math.min(8, math.max(4, step - size))   -- just above it, a small gap
+    local y = math.max(first + size + math.min(8, math.max(4, step - size)), first + height + 1)   -- just above it, a small gap
     local blocker
-    if y > 6 then   -- a few pixels over the window's top edge is fine: nothing is there
+    if y > ROOM_ABOVE then
       blocker = "no room"
     else
-      for _, o in ipairs(others) do
-        if o.top > y - size + 1 and o.bottom < y - 1 then blocker = frameName(o.f); break end
-      end
+      local o = inTheWay(y)
+      blocker = o and frameName(o.f)
     end
     if not blocker then
       tab.where = "above"
@@ -1733,20 +1764,50 @@ placeTab = function(bar, settled)
   else
     tab.where = "under"
   end
-  apply(lowest and (lowest - step) or -52, "under")
+  local y = lowest and (lowest - step) or -52
+  for _ = 1, #others do   -- (a taller frame than a tab: under its bottom edge)
+    local o = inTheWay(y)
+    if not o then break end
+    y = o.bottom - 4
+  end
+  apply(y, "under")
 end
+placeTab = ns.Timed("Profession window: the coin tab", placeTab)
+
+-- An addon's tab can come, show or move at any time (Codex review, November 30: one added
+-- after our last look covered the coin for good). Called every second while the window is
+-- open: a cheap look at the strip's tabs and how many frames there are, the whole look only
+-- when that changed, or every LOOK_SECONDS.
+local LOOK_SECONDS = 5
+local stripSeen, stripAt
+local function watchTab()
+  local bar = _G.ProfessionsFrameTabSideBar
+  if not (bar and tab and bar.Tabs and tab:IsShown()) then return end
+  local n, sum = 0, 0
+  for slot, t in pairs(bar.Tabs) do
+    if t ~= tab and type(t) == "table" and t.IsShown and t:IsShown() and t.GetTop then
+      n, sum = n + 1, sum + (tonumber(slot) or 0) * 7 + math.floor((t:GetTop() or 0) + 0.5)
+    end
+  end
+  local function count(f) return f and f.GetNumChildren and f:GetNumChildren() or 0 end
+  local seen = ("%d:%d:%d:%d:%d"):format(n, sum, count(bar), count(ProfessionsFrame), count(UIParent))
+  if seen == stripSeen and stripAt and GetTime() - stripAt < LOOK_SECONDS then return end
+  stripSeen, stripAt = seen, GetTime()
+  placeTab(bar)
+end
+ns._craftTest.columnFrames, ns._craftTest.placeTab, ns._craftTest.watchTab = columnFrames, placeTab, watchTab   -- (tests)
+ns._craftTest.setTab = function(t) tab, stripSeen = t, nil end
 
 -- For /fl api: the frames beside the window that aren't the game's tabs or on the strip.
 local function strayNames(bar)
-  local x = gameTabs(bar)
+  local x, _, size = gameTabs(bar)
   local _, rel = bar:GetPoint(1)
   if rel ~= ProfessionsFrame then return "(close the panel to look)" end
-  local left, top = (bar:GetLeft() or 0) + x, bar:GetTop() or 0
   local mine = {}
   for _, key in ipairs(FOREVER_TABS) do mine[ProfessionsFrame["Professions" .. key .. "Tab"] or 0] = true end
   for _, t in pairs(bar.Tabs or {}) do mine[t] = true end
   local names = {}
-  for _, f in ipairs(columnFrames(left - 12, left + 12, top, (ProfessionsFrame:GetBottom() or 0) - 60)) do
+  for _, f in ipairs(coinColumn(bar, x, size)) do
     if not mine[f] and not mine[f:GetParent() or 0] then
       names[#names + 1] = frameName(f)
     end
@@ -1867,6 +1928,7 @@ local function watchWindow()
     if wait > 0 then return end
     wait = 1
     if concealed(ProfessionsFrame) then setUpLater = true; return end
+    if not setUpLater and not InCombatLockdown() then watchTab() end
     if setUpLater then
       setUpLater = nil
       ns:RefreshCraftPanel()
