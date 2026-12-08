@@ -332,7 +332,7 @@ function ns:CaptureTradeSkill()
   if waiting[profName] then lookAgain() end
   p.recipeCount = count
   if ns.CaptureRecipeBook then ns:CaptureRecipeBook(profName) end
-  if count ~= (p.lastAnnounced or -1) then
+  if count ~= (p.lastAnnounced or -1) and (count > 0 or not waiting[profName]) then
     ns:Print(("Saved %d %s recipes for %s."):format(count, profName, c.name or "?"))
     p.lastAnnounced = count
   end

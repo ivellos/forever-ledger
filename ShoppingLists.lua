@@ -1170,9 +1170,11 @@ local function oneTargetEach(parts)
   return out
 end
 
--- How many a target wants at this price: every part whose own price is that or more.
+-- How many a target wants at this price: every part whose own price is that or more. (With Any
+-- price the number moves a little with the listings, so that one counts at any.)
 local function wantAt(t, limit)
-  if not t.tiers or not limit then return t.want end
+  if not limit then return t.want end
+  if not t.tiers then return (t.any or t.limit >= limit) and t.want or 0 end
   local n = 0
   for _, p in ipairs(t.tiers) do if p.limit >= limit then n = n + p.want end end
   return n

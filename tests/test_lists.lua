@@ -441,3 +441,12 @@ T.test("Two Craft lines for one item share a craft that makes two", function()
   T.eq(ns:ListMaterials(list)[1].need, 2, "three need two crafts")
   done()
 end)
+
+T.test("ListStillWanted: a price lowered after the queue looked it up wants none at the old one", function()
+  local list = buyList({ id = 50172, max = 100, qty = 3 })
+  T.eq(ns:ListStillWanted(50172, 100), 3)
+  list.items[1].max = 60
+  T.eq(ns:ListStillWanted(50172, 100), 0)
+  T.eq(ns:ListStillWanted(50172), 3, "still wanted, at 60c")
+  T.eq(ns:ListStillWanted(50172, 60), 3)
+end)
