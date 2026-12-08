@@ -410,6 +410,7 @@ end)
 -- Codex review, December 7: the line about a slow frame named work from before the reset, or
 -- from the loading screen.
 T.test("Freeze watch: a slow frame isn't put down to work before a reset or a loading screen", function()
+  local S = T.S
   local watch
   for _, f in ipairs(S.frames) do
     if f.events.LOADING_SCREEN_ENABLED and f.events.GET_ITEM_INFO_RECEIVED and f.scripts.OnUpdate then watch = f end
