@@ -1301,3 +1301,31 @@ T.test("Buy queue: the flips list looks closely only at items that can be one", 
   for id = 960001, 960302 do ns.db.vendorSell[id] = nil end
   assert(ok, err)
 end)
+
+-- Codex review, December 7: the item was set aside for two minutes with one still wanted.
+T.test("Buy queue: an item its list still wants comes back in a moment", function()
+  local id = 91410
+  local e = buying(id, 1)
+  local lists = ns.db.shopping.lists
+  ns.db.shopping.lists = {}
+  local list = ns:NewShoppingList("Twice")
+  list.on = true
+  list.items = { { id = id, max = 50, qty = 1 }, { id = id, max = 50, qty = 1 } }
+  e.reason, e.lane, e.want, e.limit = "list", "lists", 1, 50   -- (as if it had been worked out for one)
+  Q.plan = { kind = "commodity", qty = 1, cost = 40 }
+  T.fire("COMMODITY_PURCHASE_SUCCEEDED")   -- (its gold leaves a moment later: the list counts it then)
+  T.eq(Q.cur, nil)
+  T.eq(Q.isSetAside(id), true, "for a moment")
+  ns:NoteListPurchase(id, 1, 40)
+  S.now = S.now + 3
+  T.eq(Q.isSetAside(id), false, "back for the other one")
+  -- The last one bought: the usual wait.
+  Q.cur, Q.plan, Q.state, Q.lateBuys, Q.wonDue = e, { kind = "commodity", qty = 1, cost = 40 }, "buying", {}, {}
+  e.want = 1
+  T.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  S.now = S.now + 3
+  T.eq(Q.isSetAside(id), true, "the list has all it wants")
+  ns.db.shopping.lists = lists
+  Q.cur, Q.plan, Q.state, Q.lateBuys, Q.wonDue = nil, nil, "idle", {}, {}
+  wipe(S.timers)
+end)

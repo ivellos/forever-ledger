@@ -489,3 +489,36 @@ T.test("Profession window: a tab another addon adds or shows later moves the coi
     T.eq(coin.top, 554)
   end)
 end)
+
+-- Codex review, December 7: the material without an item was left out, so the craft looked free.
+T.test("Recipe capture: a recipe with one material not there yet isn't saved or priced", function()
+  fresh()
+  wipe(S.timers)
+  local old, oldRefresh = C_TradeSkillUI, ns.RefreshUI
+  ns.RefreshUI = function() end
+  local slot, asked = { reagents = {}, quantityRequired = 4 }, 0
+  C_TradeSkillUI = {
+    GetBaseProfessionInfo = function() return { professionName = "Partcraft", professionID = 997, skillLevel = 100, maxSkillLevel = 300 } end,
+    GetAllRecipeIDs = function() return { 990031 } end,
+    GetRecipeInfo = function() asked = asked + 1; return { name = "Part recipe", relativeDifficulty = 0, learned = true } end,
+    GetRecipeSchematic = function() return { outputItemID = SACK, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = { slot } } end,
+  }
+  local ok, err = pcall(function()
+    local rec, ready = ns:ReadRecipe(990031, { name = "Part recipe" })
+    T.eq(#rec.r, 0); T.eq(ready, false)
+    for _ = 1, 3 do ns:CaptureTradeSkill() end
+    local prof = ns:GetChar().profs.Partcraft
+    T.eq(prof.recipes[990031], nil, "left out until it's whole")
+    asked = 0
+    ns:CaptureTradeSkill()
+    T.eq(asked, 0, "only its materials are asked about")
+    slot.reagents[1] = { itemID = CLOTH }
+    ns:CaptureTradeSkill()
+    T.eq(prof.recipes[990031].r[1][1], CLOTH); T.eq(prof.recipes[990031].r[1][2], 4)
+    T.eq(prof.recipeCount, 1)
+    T.eq(select(2, ns:ReadRecipe(990031, { name = "Part recipe" })), true)
+    T.ok(T.runTimers() < 50, "our own looks end")
+  end)
+  C_TradeSkillUI, ns.RefreshUI = old, oldRefresh
+  if not ok then error(err, 0) end
+end)

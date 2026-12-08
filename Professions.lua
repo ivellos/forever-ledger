@@ -186,27 +186,46 @@ end
 ---------------------------------------------------------------------------
 -- Recipes, captured whenever a profession window is open
 ---------------------------------------------------------------------------
+-- A recipe's materials from the game: { { itemID, how many }, ... }, and whether every one it
+-- needs is there. A material whose item isn't there yet isn't free: the recipe is asked about
+-- again later (Codex review, December 7: it was left out, and the craft looked cheaper).
+local function number(v)
+  if (issecretvalue and issecretvalue(v)) or type(v) ~= "number" then return nil end
+  return v
+end
+local function schematicMats(s)
+  local mats = {}
+  if type(s) ~= "table" or type(s.reagentSlotSchematics) ~= "table" then return mats, false end
+  local ready = true
+  local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
+  for _, slot in ipairs(s.reagentSlotSchematics) do
+    if slot.reagentType == nil or basicType == nil or slot.reagentType == basicType then
+      local r1 = slot.reagents and slot.reagents[1]
+      local item = r1 and number(r1.itemID)
+      local qty = number(slot.quantityRequired) or (slot.quantityRequired == nil and 1) or nil
+      if item and item > 0 and qty then mats[#mats + 1] = { item, qty }
+      elseif qty ~= 0 and not (r1 and r1.currencyID) then ready = false end   -- (a currency is no item to buy)
+    end
+  end
+  return mats, ready
+end
+
 -- Also returns false while the game hasn't got its materials ready.
 function ns:ReadRecipe(id, info)
   local T = C_TradeSkillUI
   local rec = { n = ns.Readable(info.name), d = info.relativeDifficulty, r = {} }
   local s = safe(T.GetRecipeSchematic, id, false)
-  local ready = type(s) == "table" or not T.GetRecipeSchematic
+  local ready = not T.GetRecipeSchematic
   if type(s) == "table" then
     rec.out = s.outputItemID
     if s.quantityMin then rec.oq = ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2 end
-    local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
-    for _, slot in ipairs(s.reagentSlotSchematics or {}) do
-      local isBasic = slot.reagentType == nil or basicType == nil or slot.reagentType == basicType
-      local r1 = slot.reagents and slot.reagents[1]
-      if isBasic and r1 and r1.itemID then rec.r[#rec.r + 1] = { r1.itemID, slot.quantityRequired or 1 } end
-    end
+    rec.r, ready = schematicMats(s)
   else
     local n = safe(T.GetRecipeNumReagents, id) or 0
     for i = 1, n do
       local _, _, count = safe(T.GetRecipeReagentInfo, id, i)
       local rid = ns.ItemIDFromLink(safe(T.GetRecipeReagentItemLink, id, i))
-      if rid then rec.r[#rec.r + 1] = { rid, count or 1 } end
+      if rid then rec.r[#rec.r + 1] = { rid, count or 1 } else ready = false end
     end
     rec.out = ns.ItemIDFromLink(safe(T.GetRecipeItemLink, id))
     local lo, hi = safe(T.GetRecipeNumItemsProduced, id)
@@ -263,8 +282,9 @@ function ns:CaptureTradeSkill()
     local came = false
     for id, what in pairs(waiting[profName]) do
       local got
-      if what == "info" then got = safe(T.GetRecipeInfo, id) else got = safe(T.GetRecipeSchematic, id, false) end
-      if type(got) == "table" then came = true; break end
+      if what == "info" then got = type(safe(T.GetRecipeInfo, id)) == "table"
+      else got = select(2, schematicMats(safe(T.GetRecipeSchematic, id, false))) end
+      if got then came = true; break end
     end
     if not came then lookAgain(); return end
     lastCapture[profName] = nil
@@ -301,7 +321,8 @@ function ns:CaptureTradeSkill()
   for _, l in ipairs(learned) do
     local id = l[1]
     local rec, ready = ns:ReadRecipe(id, l[2])
-    if not ready then missing[id], rec = "mats", before[id] or rec end
+    -- (Nothing saved before: left out until its materials are there.)
+    if not ready then missing[id], rec = "mats", before[id] end
     if rec then p.recipes[id] = rec; count = count + 1 end
   end
   for id, what in pairs(missing) do

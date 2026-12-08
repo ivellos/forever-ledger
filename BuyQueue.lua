@@ -739,7 +739,7 @@ buyNow = function(e, cash)
   local want
   if e.reason == "list" then
     want = e.want or math.huge
-    if Q.listLeft and ns.ListStillWanted then want = math.min(want, Q.listLeft(e.id)) end
+    if Q.listLeft and ns.ListStillWanted then want = math.min(want, Q.listLeft(e.id, e.limit)) end
     want = math.max(want, 0)
   elseif e.lane == "flips" then
     want = math.max(e.n or 1, 0)
@@ -939,10 +939,15 @@ end
 -- A shopping list item: how many the lists still want, read from the lists right now
 -- (not the queue's own copy), less any still unanswered, so the queue can never buy more
 -- than Want (owner's test, October 3: 601 Strange Dust bought for a Want of 2).
-local function listLeft(id)
-  return ns:ListStillWanted(id) - unanswered(id)
+-- limit: the price they'd be bought at (a list can want an item at two prices); without it,
+-- at any of the list's prices.
+local function listLeft(id, limit)
+  return ns:ListStillWanted(id, limit) - unanswered(id)
 end
 Q.listLeft = listLeft   -- (for the tests)
+-- Seconds before an item comes back when its list wants more of it than the row just bought:
+-- by then the gold has left and the list has counted the purchase.
+Q.MORE_IN = 2
 
 -- The list has all it wants. If that's only counting unanswered purchases, it comes back
 -- when they're taken as lost, not after the usual two minutes (Codex review, November 9).
@@ -955,16 +960,24 @@ local function listHasAll(e)
   elseif waiting > 0 then
     finishTarget(("the list has all it wants, counting %d still waiting for an answer."):format(waiting),
       LATE_SECONDS - (GetTime() - newest) + 1)
+  elseif listLeft(e.id) > 0 then
+    finishTarget("its list wants more at another price.", Q.MORE_IN)
   else
     finishTarget("the list has all it wants.")
   end
 end
 Q.isSetAside = function(id) return done[id] ~= nil and GetTime() - done[id] < DONE_FOR end   -- (for the tests)
 
+-- Nothing more at this row's price: when its list also wants some at a higher one, and there
+-- are any, the seconds until it's back for those. Otherwise nil, the usual two minutes.
+function Q.higherIn(e)
+  return e.reason == "list" and ns.ListWantsHigher and ns:ListWantsHigher(e.id, e.limit) and Q.MORE_IN or nil
+end
+
 -- Returns false when it's done.
 local function capToList(e)
   if e.reason ~= "list" or not ns.ListStillWanted then return true end
-  local left = listLeft(e.id)
+  local left = listLeft(e.id, e.limit)
   if not e.want or e.want > left then
     ns:Debug(("Buy queue: %s, the queue wanted %s, the list still wants %s."):format(ns.ItemName(e.id),
       tostring(e.want), tostring(left)))
@@ -998,7 +1011,7 @@ local function planCommodity()
     -- Cheap enough, but more than you have.
     local r1 = n > 0 and AH.GetCommoditySearchResultInfo(e.id, 1)
     if r1 and r1.unitPrice and r1.unitPrice <= e.limit and r1.unitPrice > cash then tooPoor(r1.unitPrice); return end
-    finishTarget(("none left at %s or less."):format(limitText(e)), nil, true)
+    finishTarget(("none left at %s or less."):format(limitText(e)), Q.higherIn(e), true)
     return
   end
   Q.plan = { kind = "commodity", qty = qty, cost = cost, all = all, at = GetTime() }
@@ -1093,7 +1106,13 @@ local function again(reuse)
   local p = Q.plan
   Q.plan, Q.tries = nil, 0
   local e = Q.cur
-  if e and e.want and e.want <= 0 then finishTarget("you have all you wanted."); return end
+  if e and e.want and e.want <= 0 then
+    -- A list that wants the item in another place too (on its own and as a material) isn't
+    -- done with it: back in a moment, not after the usual two minutes (Codex review, December 7).
+    if e.reason == "list" and listLeft(e.id) > 0 then finishTarget("bought; its list wants more.", Q.MORE_IN)
+    else finishTarget("you have all you wanted.") end
+    return
+  end
   -- (Not after one from a row of several: the rest of the row may still be there.)
   if e and p and reuse and p.kind == "item" and p.key and not p.stack then
     e.boughtIDs = e.boughtIDs or {}
@@ -1106,7 +1125,7 @@ local function again(reuse)
     return
   end
   if e and p and reuse and p.kind == "commodity" and p.all then
-    finishTarget(("bought every one at %s or less."):format(limitText(e)))
+    finishTarget(("bought every one at %s or less."):format(limitText(e)), Q.higherIn(e))
     return
   end
   search()
@@ -1186,7 +1205,7 @@ local function withinLimits(e, p)
   -- the list itself right before buying, counting purchases still waiting for an answer.
   if p and e and e.reason == "list" and (Q.state == "ready" or Q.state == "confirm") and ns.ListStillWanted then
     local units = p.kind == "commodity" and p.qty or 1
-    local left = listLeft(e.id)
+    local left = listLeft(e.id, e.limit)
     if units > left then
       if Q.state == "confirm" then pcall(AH.CancelCommoditiesPurchase) end
       ns:Debug(("Buy queue: stopped buying %d %s, the list only wants %d more."):format(units, ns.ItemName(e.id), left))

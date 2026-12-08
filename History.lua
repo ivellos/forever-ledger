@@ -807,7 +807,8 @@ local function onMoney()
       addLog(ns.db.purchases, { t = now, c = who, id = id, q = (h and h.qty) or 1, a = amount })
       logged = true
       -- It comes by mail: shopping lists count it as had until it's taken (ShoppingLists.lua).
-      if ns.NoteBoughtToMail then ns:NoteBoughtToMail(id, (h and h.qty) or 1) end
+      local qty = (h and h.qty) or 1
+      if ns.NoteBoughtToMail then ns:NoteBoughtToMail(id, qty, math.ceil(amount / math.max(qty, 1))) end
       -- Gear: the addon doesn't save prices from gear pages (one page shows one stat
       -- version), so take the bought one off the saved listings instead. Otherwise a
       -- gear flip stays on Vendor flips until the next full scan (owner's test, October 1:

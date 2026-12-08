@@ -18,7 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Profession window: closing the panel in combat no longer leaves the side tabs away from the window.
 - Profession window: two materials made from the same one no longer both count its cheapest listing, so the profit isn't shown too high.
 - Profession window: Add materials to a shopping list keeps a material that's cheapest part bought and part made that way, on a Buy line and a Craft line, and can add to the same list again.
-- Profession window: recipes the game is slow to load are no longer left out until you open the window again.
+- Profession window: recipes the game is slow to load are no longer left out until you open the window again, and none is shown as cheaper than it is while a material is still loading.
+- Shopping lists: an item you buy for itself and also need as a material on the same list is now bought for both, each up to its own price, and Buy as a set waits until enough are listed for both.
+- Shopping lists: two Craft lines for the same item no longer buy materials for a craft too many.
 - Profession window: the coin tab moves out of the way of other addons' tabs that show up later or stand a little to the side.
 - `/fl api` shows the auction house's name in full, without breaking the line.
 

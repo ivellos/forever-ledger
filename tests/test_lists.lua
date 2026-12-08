@@ -355,3 +355,89 @@ T.test("Buy as a set: waiting names, and shared with the list", function()
   T.eq(ns.db.shopping.lists[1].together, true)
   T.eq(ns.db.shopping.lists[1].on, false, "imports never buy by themselves")
 end)
+
+---------------------------------------------------------------------------
+-- One item wanted twice on a list: on its own and as a material (Codex review, December 7)
+---------------------------------------------------------------------------
+local FRAME, GEAR = 50170, 50171
+-- Buy `own` gears, and craft a frame from `mat` gears.
+local function ownAndMaterial(own, mat, ownMax, matMax, extra)
+  S.items[GEAR] = { name = "Test Gear", stack = 20 }
+  S.items[FRAME] = { name = "Test Frame", stack = 20 }
+  ns.db.chars.gears = { name = "Gear Maker", profs = { Engineering = { recipes = {
+    [71] = { n = "Test Frame", out = FRAME, oq = 1, r = { { GEAR, mat } } } } } } }
+  ns:ForgetRecipeIndex()
+  local list = buyList({ id = GEAR, max = ownMax, qty = own }, extra)
+  list.items[2] = { id = FRAME, mode = "craft", qty = 1 }
+  list.matMax = { [GEAR] = matMax }
+  return list
+end
+local function done() ns.db.chars.gears = nil; ns:ForgetRecipeIndex() end
+
+T.test("An item wanted on its own and as a material: both, in one row", function()
+  local list = ownAndMaterial(1, 1, 100, 100)
+  price(GEAR, { m = 50, q = 10, l = "50:10" })
+  T.eq(#ns:ShoppingTargets(), 1)
+  T.eq(ns:ShoppingTargets()[1].want, 2)
+  T.eq(ns:ListStillWanted(GEAR), 2)
+  ns:NoteListPurchase(GEAR, 1, 50)
+  T.eq(ns:ListStillWanted(GEAR), 1)
+  ns:NoteListPurchase(GEAR, 1, 50)
+  T.eq(ns:ListStillWanted(GEAR), 0)
+  T.eq(list.items[1].bought, 1); T.eq(list.matBought[GEAR], 1)
+  done()
+end)
+
+T.test("Buy as a set: one listing doesn't cover an item wanted twice", function()
+  local list = ownAndMaterial(1, 1, 100, 100, { together = true })
+  price(GEAR, { m = 50, q = 1, l = "50:1" })
+  T.eq(ns:ListStillWanted(GEAR), 0, "one listed, two needed")
+  T.eq(ns:ListSetShort(list)[1].n, 1)
+  T.ok(ns.SetWaitingNames(ns:ListSetShort(list)):find("1 of 2", 1, true))
+  price(GEAR, { m = 50, q = 2, l = "50:2" })
+  T.eq(ns:ListStillWanted(GEAR), 2)
+  -- Different prices: 2 for 50c or less and 1 for 100c or less.
+  list.items[1].max, list.items[1].qty = 50, 2
+  price(GEAR, { m = 40, q = 3, l = "40:1,90:3" })
+  T.eq(ns:ListStillWanted(GEAR), 0, "three listed, but only one at 50c or less")
+  T.eq(ns:ListSetShort(list)[1].n, 2)
+  price(GEAR, { m = 40, q = 3, l = "40:2,90:3" })
+  T.eq(#ns:ListSetShort(list), 0)
+  done()
+end)
+
+T.test("An item wanted at two prices: the low one is never passed", function()
+  local list = ownAndMaterial(1, 1, 50, 100)
+  price(GEAR, { m = 40, q = 3, l = "40:1,90:3" })
+  local t = ns:ShoppingTargets()[1]
+  T.eq(t.limit, 50, "the cheap one first"); T.eq(t.want, 2, "either may have it")
+  T.eq(ns:ListStillWanted(GEAR, 100), 1, "only the material at up to 100c")
+  ns:NoteListPurchase(GEAR, 1, 40)
+  T.eq(list.items[1].bought, 1, "counted for the lower price")
+  price(GEAR, { m = 90, q = 2, l = "90:2" })
+  t = ns:ShoppingTargets()[1]
+  T.eq(t.limit, 100); T.eq(t.want, 1)
+  -- Nothing at 50c: only the material's is bought, and it isn't counted for the other.
+  list = ownAndMaterial(1, 1, 50, 100)
+  t = ns:ShoppingTargets()[1]
+  T.eq(t.limit, 100); T.eq(t.want, 1)
+  T.eq(ns:ListWantsHigher(GEAR, 50), true)
+  ns:NoteListPurchase(GEAR, 1, 90)
+  T.eq(list.items[1].bought, nil); T.eq(list.matBought[GEAR], 1)
+  T.eq(ns:ListStillWanted(GEAR, 100), 0, "no second one at 90c")
+  T.eq(ns:ListWantsHigher(GEAR, 50), false)
+  done()
+end)
+
+T.test("Two Craft lines for one item share a craft that makes two", function()
+  local list = ownAndMaterial(1, 1, 100, 100)
+  ns.db.chars.gears.profs.Engineering.recipes[71].oq = 2
+  ns:ForgetRecipeIndex()
+  list.items = { { id = FRAME, qty = 1 }, { id = FRAME, qty = 1, mode = "craft" } }
+  T.eq(ns:ListMaterials(list)[1].need, 1)
+  list.items[1].mode = "craft"   -- (its Buy button, clicked)
+  T.eq(ns:ListMaterials(list)[1].need, 1, "one craft makes both")
+  list.items[1].qty = 2
+  T.eq(ns:ListMaterials(list)[1].need, 2, "three need two crafts")
+  done()
+end)
