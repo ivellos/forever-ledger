@@ -800,8 +800,9 @@ function T:Dropdown(parent, width, onChange)
       r:SetPoint("TOPLEFT", 0, -(top or 0))
       top = (top or 0) + r:GetHeight()
       r:SetPoint("RIGHT", 0, 0)
-      local label = o.label .. ((d.default ~= nil and o.value == d.default) and " |cff888888(default)|r" or "")
-      r.text:SetText(o.value == d.value and (T:AccentCode() .. o.label .. "|r" .. label:sub(#o.label + 1)) or label)
+      local name = ns.LocalizeDisplayText(o.label)
+      local label = name .. ((d.default ~= nil and o.value == d.default) and " |cff888888" .. ns.LocalizeText("(default)") .. "|r" or "")
+      r.text:SetText(o.value == d.value and (T:AccentCode() .. name .. "|r" .. label:sub(#name + 1)) or label)
       r:Show()
     end
     for i = #d.options + 1, #menu.rows do menu.rows[i]:Hide() end

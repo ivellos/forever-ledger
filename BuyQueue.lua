@@ -1993,17 +1993,17 @@ local function laneRow(L, i)
     -- What Buy and Total mean for this row, and what holds it back.
     if e.buyN and not e.waiting then
       local rec = (ns.db.prices[ns.MarketKey()] or {})[e.id]
-      local when = rec and rec.t and (" (" .. ns.Age(rec.t) .. ")") or ""
+      local when = rec and rec.t and (" (" .. ns.LocalizeText(ns.Age(rec.t)) .. ")") or ""
       local held = ""
       if e.listedN and e.buyN < e.listedN then
-        if e.reason == "list" and e.want and e.buyN >= e.want then held = (" The list wants %d more."):format(e.want)
-        else held = (" That's what %s%s covers."):format(money(spendable()), spendable() < GetMoney() and " left to spend" or "") end
+        if e.reason == "list" and e.want and e.buyN >= e.want then held = ns.LocalizeText(" The list wants %d more."):format(e.want)
+        else held = ns.LocalizeText(" That's what %s%s covers."):format(money(spendable()), spendable() < GetMoney() and ns.LocalizeText(" left to spend") or "") end
       end
       if e.buyOne then
-        ns:TooltipAddLine(("Buy %d (one copy a click) for %s%s. %d listed at or under %s at the last look%s."):format(
-          e.buyN, e.buyEstimate and "about " or "", money(e.buyCost or 0), e.listedN or 0, limitText(e), when), 1, 1, 1, true)
+        ns:TooltipAddLine(ns.LocalizeText("Buy %d (one copy a click) for %s%s. %d listed at or under %s at the last look%s."):format(
+          e.buyN, e.buyEstimate and ns.LocalizeText("about ") or "", money(e.buyCost or 0), e.listedN or 0, limitText(e), when), 1, 1, 1, true)
       else
-        ns:TooltipAddLine(("Buy %d for %s. %d listed at or under %s at the last look%s.%s"):format(
+        ns:TooltipAddLine(ns.LocalizeText("Buy %d for %s. %d listed at or under %s at the last look%s.%s"):format(
           e.buyN, money(e.buyCost or 0), e.listedN or 0, limitText(e), when, held), 1, 1, 1, true)
       end
       ns:TooltipAddLine("The auction house is checked again when you buy, so the count can change.", 0.7, 0.7, 0.7, true)
