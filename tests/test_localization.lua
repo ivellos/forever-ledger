@@ -631,3 +631,32 @@ T.test("Localization: shopping list, saved filter and group dialogs are shown tr
   StaticPopupDialogs, StaticPopup_Show = realDialogs, realShow
   if not ok then error(err, 0) end
 end)
+
+T.test("Localization: screenshot labels, colored groups and purchase prices", function()
+  local ns = locale()
+  T.eq(ns.LocalizeText("Trading profit %s"):format(ns.LocalizeText("today")), "交易利润 今日")
+  T.eq(ns.LocalizeText("Ore, bars and stone"), "矿石、金属锭与石料")
+  T.eq(ns.LocalizeText("Any group"), "全部分组")
+  T.eq(ns.LocalizeText("By item"), "按物品")
+  T.eq(ns.LocalizeFormatted("%d character", 1), "1 个角色")
+  T.eq(ns.LocalizeText("Leatherworking"), "制皮")
+  T.eq(ns.LocalizeText("Horde"), "部落")
+  local coin = "|TInterface\\MoneyFrame\\UI-SilverIcon:12|t"
+  local line = ns.LocalizeText("Buy %d for %s. %d listed at or under %s at the last look%s.%s"):format(30, coin, 30, coin, " (1分钟前)", "")
+  T.ok(line:find("购买 30 件", 1, true) and line:find(coin, 1, true) and not line:find("listed", 1, true))
+  T.eq(ns.LocalizeText("The auction house is checked again when you buy, so the count can change."), "购买时会再次查询拍卖行，数量可能变化。")
+end)
+
+T.test("Localization: each help topic has a complete Chinese entry", function()
+  local ns = locale()
+  ns.On = function() end
+  local old = StaticPopupDialogs
+  StaticPopupDialogs = {}
+  assert(loadfile("Help.lua"))("ForeverLedger", ns)
+  StaticPopupDialogs = old
+  for _, section in ipairs(ns.HELP) do
+    for _, entry in ipairs(section[2]) do
+      if entry[2] then T.ok(ns.GetLocaleData().strings[entry[2]] ~= nil, "missing help: " .. entry[1]) end
+    end
+  end
+end)

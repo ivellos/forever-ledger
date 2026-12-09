@@ -487,7 +487,7 @@ function ns:RefreshCharacters()
       b.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
       b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
       b.name:SetText(T:AccentCode() .. "All characters|r")
-      b.sub:SetText(("%d %s"):format(#mine, #mine == 1 and "character" or "characters"))
+      b.sub:SetText(ns.LocalizeFormatted(#mine == 1 and "%d character" or "%d characters", #mine))
       b.gold:SetText(ns.MoneyPlain(total))
     else
       local c = ns.db.chars[e.key]
@@ -522,7 +522,7 @@ function ns:RefreshCharacters()
     f.profs:Show()
   else
     local c = ns.db.chars[key]
-    f.title:SetText(("%s  %s"):format(className(c), dim(("level %s %s %s%s"):format(c.level or "?", classWord(c), c.faction or "",
+    f.title:SetText(("%s  %s"):format(className(c), dim(("level %s %s %s%s"):format(c.level or "?", classWord(c), ns.LocalizeText(c.faction or ""),
       c.via and (", from your sync partner " .. c.via) or ""))))
     local names = {}
     for p in pairs(c.profs or {}) do names[#names + 1] = p end
@@ -542,7 +542,7 @@ function ns:RefreshCharacters()
       local coin = (max >= 300 and "MoneyFrame\\UI-GoldIcon") or (max >= 225 and "MoneyFrame\\UI-SilverIcon")
         or (max >= 150 and "MoneyFrame\\UI-CopperIcon") or "COMMON\\Indicator-Gray"   -- (grey dot: Apprentice)
       fs:SetText(("|TInterface\\" .. coin .. ":11:11:0:0|t ")
-        .. ("%s %s/%s%s"):format(p, info.rank or "?", info.max or "?", saved))
+        .. ("%s %s/%s%s"):format(ns.LocalizeText(p), info.rank or "?", info.max or "?", saved))
       fs:ClearAllPoints()
       fs:SetPoint("TOPLEFT", f.profCard, "TOPLEFT", 10 + ((i - 1) % 3) * cellW, -5 - math.floor((i - 1) / 3) * 15)
       fs:SetWidth(cellW - 8)
