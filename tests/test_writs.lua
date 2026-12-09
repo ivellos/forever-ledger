@@ -222,7 +222,7 @@ T.test("Writs: a cost worked out meanwhile isn't overwritten by the background's
 end)
 
 T.test("Writs: per reputation is the cost divided by the reputation, the pouch not counted", function()
-  T.eq(ns.WritPerRep(7500, "J"), 100, "7500 / 75")
+  T.eq(ns.WritPerRep(17500, "J"), 100, "17500 / 175")
   T.eq(ns.WritPerRep(1000, "J", 100), 10, "the order's own reputation, once learned")
   T.eq(ns.WritPerRep(nil, "J"), nil)
 end)
@@ -257,10 +257,10 @@ T.test("Writs: learned from the quest, the turn-in and the coin pouch", function
     T.fire("BAG_UPDATE_DELAYED")
     T.fire("QUEST_COMPLETE")
     T.fire("QUEST_TURNED_IN", 94214, 0, 0)
-    T.fire("CHAT_MSG_COMBAT_FACTION_CHANGE", "Reputation with Azeroth Commerce Authority increased by 80.")
+    T.fire("CHAT_MSG_COMBAT_FACTION_CHANGE", "Reputation with Azeroth Commerce Authority increased by 193.")
     T.eq(e.who, "Tester", "the customer")
     T.eq(e.zone, "Duskwood")
-    T.eq(ns.WritRep(e), 80, "the reputation it gave")
+    T.eq(ns.WritRep(e), 193, "the reputation it gave")
     -- A coin pouch turns up: it came from a Journeyman order. Opened: it paid 45s.
     S.bags[284583] = 1
     T.fire("BAG_UPDATE_DELAYED")
@@ -281,4 +281,90 @@ T.test("Writs: learned from the quest, the turn-in and the coin pouch", function
   S.bags[284583] = nil
   e.qty, e.who, e.zone, e.rep, e.seen = saved.qty, saved.who, saved.zone, saved.rep, saved.seen
   assert(ok, err)
+end)
+
+-- Blizzard's hotfix of December 8: each order once per character, for more reputation.
+T.test("Writs: reputation learned before the hotfix doesn't count", function()
+  local e = ns:WritFor(264014)
+  local rep, seen = e.rep, e.seen
+  e.rep = nil
+  ns:WritLearned(e.quest, { rep = 75 })
+  T.eq(ns.WritRep(e), 175, "the old 75 is left out")
+  ns:WritLearned(e.quest, { rep = 193 })
+  T.eq(ns.WritRep(e), 193, "more than the usual is this character's own")
+  ns.db.writSeen[e.quest] = nil
+  e.rep, e.seen = rep, seen
+end)
+
+T.test("Writs: done orders are marked, hidden in the view and left off the shopping list", function()
+  local wisdom, mana = ns:WritFor(264012), ns:WritFor(264013)
+  local was, realSettings, realInv = C_QuestLog, ns.db.settings.writs, ns.db.inventory
+  local done = {}
+  local W = ns._writsTest
+  local key = ns.MarketKey()
+  ns.db.prices[key] = ns.db.prices[key] or {}
+  ns.db.prices[key][3383] = { m = 900, a = 900, q = 5, l = "900:5", t = S.now }
+  ns.db.prices[key][3385] = { m = 500, a = 500, q = 5, l = "500:5", t = S.now }
+  local ok, err = pcall(function()
+    C_QuestLog = nil
+    T.eq(ns.WritDone(wisdom), nil, "the game can't say")
+    T.eq(ns:WritDoneLine(264012), nil)
+    C_QuestLog = { IsQuestFlaggedCompleted = function(q) return done[q] or false end }
+    T.eq(ns.WritDone(wisdom), false)
+    ns.db.shopping.lists = {}
+    ns.db.inventory = { [ns.CharKey()] = { bags = {}, bank = {} } }
+    local list = ns:WritsToShoppingList({ wisdom })
+    T.eq(list.writOrders[3383], ns.CharKey())
+    done[wisdom.quest] = true
+    T.eq(ns.WritDone(wisdom), true)
+    local n, all = ns.WritsDone("J")
+    T.eq(n, 1); T.eq(all, 45)
+    T.ok(ns:WritDoneLine(264012):find("Already done", 1, true))
+    -- The next plan leaves it off.
+    ns:WritsToShoppingList({ mana })
+    T.eq(list.writOrders[3383], nil, "done since")
+    T.ok(list.writOrders[3385])
+    -- Added on purpose although done (for another character): it stays.
+    ns:WritsToShoppingList({ wisdom })
+    ns:WritsToShoppingList({ mana })
+    T.eq(list.writOrders[3383], true)
+    -- The view: hidden, unless its writ is in your bags or Hide done is off.
+    ns.db.settings.writs = nil
+    if not W.frame() then ns:BuildWrits(S.dummy()) end
+    local F = W.frame()
+    F.IsShown = function() return true end
+    F.summary.SetText = function(self, t) self.shownText = t end
+    ns:RefreshWrits()
+    T.ok(F.summary.shownText:find("149 orders", 1, true), F.summary.shownText)
+    T.ok(F.summary.shownText:find("1 of 150 done", 1, true))
+    ns.db.settings.writs.hideDone = false
+    ns:RefreshWrits()
+    T.ok(F.summary.shownText:find("150 orders", 1, true))
+    ns.db.settings.writs.hideDone = true
+    ns.db.inventory[ns.CharKey()].bags[264012] = 1
+    ns:RefreshWrits()
+    T.ok(F.summary.shownText:find("150 orders", 1, true), "its writ is in the bags")
+  end)
+  local F = W.frame()
+  if F then F.IsShown = function() return false end end
+  C_QuestLog, ns.db.settings.writs, ns.db.inventory = was, realSettings, realInv
+  T.runTimers()
+  assert(ok, err)
+end)
+
+T.test("Writs: coin pouches counted before the hotfix are kept aside", function()
+  ForeverLedgerDB = ns.Deserialize(ns.Serialize(ns.db))
+  ForeverLedgerDB.schema = 14
+  ns.accountSettings = nil
+  ForeverLedgerDB.pouches = { [1] = { n = 7, sum = 21000, lo = 2500, hi = 4100, from = "J" }, [2] = { n = 2, sum = 500, lo = 200, hi = 300, from = "crate" } }
+  local real = hooksecurefunc
+  hooksecurefunc = function() end
+  T.fire("ADDON_LOADED", "ForeverLedger")
+  hooksecurefunc = real
+  T.eq(ns.db.schema, 15)
+  local p = ns.db.pouches
+  T.eq(p[1].n, 0); T.eq(p[1].old.n, 7); T.eq(p[1].old.sum, 21000)
+  T.eq(ns:PouchText("J"), nil, "counted again from zero")
+  T.eq(p[2].n, 2, "crates' pouches didn't change"); T.eq(p[2].old, nil)
+  p[1], p[2] = nil, nil
 end)

@@ -38,6 +38,8 @@ Crates.lua
 ClassicRecipes.lua
 ClassicCrafts.lua
 ForeverCrafts.lua
+ForeverHotfixes.lua
+RecipeCheck.lua
 ClassicItems.lua
 QuestItems.lua
 RecipesTab.lua

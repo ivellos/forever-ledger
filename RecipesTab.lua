@@ -106,10 +106,10 @@ end
 -- `fc` marks them, `learn` is the recipe item's required skill where the game has one
 -- (so the recipe is taught by an item), `rank` the skill the craft starts at.
 ---------------------------------------------------------------------------
-local fcByProf
+local fcByProf, fcStamp
 local function foreverBook(prof)
-  if not fcByProf then
-    fcByProf = {}
+  if not fcByProf or fcStamp ~= ns.recipeBookStamp then   -- (a recipe's materials can change: RecipeCheck.lua)
+    fcByProf, fcStamp = {}, ns.recipeBookStamp
     for _, e in ipairs(ns.FOREVER_CRAFTS or {}) do
       local t = fcByProf[e.prof] or {}
       fcByProf[e.prof] = t

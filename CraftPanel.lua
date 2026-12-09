@@ -64,7 +64,8 @@ end
 -- price), ah, deposit, vendor, de (each item; de: disenchanting it, on average), deCounts
 -- (one of your characters enchants), with compare each material also { buyCost, makeCost,
 -- batches, parts = { { id, qty, cost } } } (all crafts), best ("ah" | "vendor" | "disenchant"), each,
--- brings (one craft), profit (one craft), chance (skill points a craft), perPoint }.
+-- brings (one craft), profit (one craft, the best way), ahProfit, vendorProfit, deProfit (one
+-- craft sold that way), chance (skill points a craft), perPoint }.
 function ns:RecipeQuote(recipe, opts)
   if not (recipe and recipe.r) then return end
   opts = opts or {}
@@ -138,6 +139,12 @@ function ns:RecipeQuote(recipe, opts)
     q.each, q.best = best, kind
     if best then q.brings = best * q.oq end
     if q.brings and q.cost then q.profit = q.brings - q.cost end
+    -- Each way on its own (a player, December 8: auction house and vendor side by side).
+    if q.cost then
+      q.ahProfit = q.ah and q.ah * q.oq - q.cost or nil
+      q.vendorProfit = q.vendor and q.vendor * q.oq - q.cost or nil
+      q.deProfit = q.de and q.deCounts and q.de * q.oq - q.cost or nil
+    end
   end
 
   -- A skill point: what a craft loses (or costs, with nothing to sell), over the chance
@@ -456,6 +463,45 @@ function ns.CraftRowText(q, learned)
   end
   if q.out then return "|cff8c8c8c?|r" end   -- no price for what it makes
   return ""
+end
+
+-- Most profit's two columns for a recipe that makes an item: its profit sold on the auction
+-- house and to a vendor, the better one in color and the other gray ("-": no price there).
+function ns.CraftSideTexts(q, learned)
+  if q.missing then return "|cff8c8c8c?|r", "|cff8c8c8c?|r" end
+  local a, v = q.ahProfit, q.vendorProfit
+  local function show(x, better)
+    if not x then return "|cff6f6f6f-|r" end
+    local plain = (x >= 0 and "+" or "-") .. ns.MoneyShort(math.abs(x))
+    if learned == false then return (better and "|cffb5b5b5" or "|cff6f6f6f") .. plain .. "|r" end
+    return better and signed(x) or ("|cff8c8c8c" .. plain .. "|r")
+  end
+  return show(a, a and (not v or a >= v)), show(v, v and (not a or v >= a))
+end
+
+-- Most profit's rows: which recipes, in which order. sort: "best" (any way to sell it), "ah"
+-- or "vendor"; onlyProfit goes by the same. list comes sorted by the best way already, and
+-- recipes with no price for the chosen way keep that order at the end.
+local SORT_FIELD = { best = "profit", ah = "ahProfit", vendor = "vendorProfit" }
+function ns.CraftListRows(list, which, onlyProfit, sort)
+  local field, rows, place = SORT_FIELD[sort] or "profit", {}, {}
+  for i, e in ipairs(list or {}) do
+    if (which == "all" or e.rec.learned ~= false) and (not onlyProfit or (e.q[field] or 0) > 0) then
+      rows[#rows + 1] = e
+      place[e] = i
+    end
+  end
+  if field ~= "profit" then
+    table.sort(rows, function(a, b)
+      local x, y = a.q[field], b.q[field]
+      if x ~= y then
+        if not x or not y then return x ~= nil end
+        return x > y
+      end
+      return place[a] < place[b]
+    end)
+  end
+  return rows
 end
 
 local function infoOf(frame, elementData)
@@ -1188,7 +1234,11 @@ local function fillRecipe(v, recipeID)
 end
 
 -- Most profit: the open profession's recipes by profit.
+-- Two columns, auction house and vendor (Frank's friend, December 8: "I do like crafting
+-- vendor stuff to be safe sometimes"); a click on a heading sorts by it.
 local listRows, listData, listRun, listFlags = {}, nil, nil, nil
+local SIDE_W = 76
+local function listSort() return setting("craftSort", "best") end
 local function buildListView(f)
   local v = CreateFrame("Frame", nil, f)
   v:SetPoint("TOPLEFT", 0, -30)
@@ -1205,11 +1255,37 @@ local function buildListView(f)
   v.only = T:Check(v, function(self) state.onlyProfit = self:GetChecked(); refreshList() end)
   v.only.label:SetText(ns.LocalizeText("Only profitable"))
   v.only:SetPoint("LEFT", v.which, "RIGHT", 12, 0)
+  v.only:HookScript("OnEnter", function(self)
+    tip(self, "Only profitable", "Only recipes that make money the way the list is sorted: on the auction house, at a vendor, or either.")
+  end)
+  v.only:HookScript("OnLeave", hideTip)
+  v.heads = {}
+  local function head(key, label, title, body, justify)
+    local h = CreateFrame("Button", nil, v)
+    h:SetHeight(18)
+    h.key, h.label = key, label
+    h.fs = text(h, 10, T.dim, justify)
+    h.fs:SetAllPoints()
+    h:SetScript("OnClick", function(self) ns.db.settings.craftSort = self.key; refreshList() end)
+    h:SetScript("OnEnter", function(self) tip(self, title, body) end)
+    h:SetScript("OnLeave", hideTip)
+    v.heads[#v.heads + 1] = h
+    return h
+  end
+  local vendor = head("vendor", "Vendor", "Profit at a vendor", "What a vendor pays for what one craft makes, less its materials: no cut, no deposit, always sells. Click to sort by it.", "RIGHT")
+  vendor:SetPoint("TOPRIGHT", -22, -50)
+  vendor:SetWidth(SIDE_W)
+  local ah = head("ah", "Auction house", "Profit on the auction house", "What one craft brings on the auction house after the cut and one unsold listing, less its materials. Click to sort by it.", "RIGHT")
+  ah:SetPoint("RIGHT", vendor, "LEFT", -4, 0)
+  ah:SetWidth(SIDE_W + 16)   -- (room for the label; the numbers under it are right-aligned)
+  local best = head("best", "Recipe", "Best way to sell", "Click to sort by the most profit either way. The better of the two is in color. DE in front: disenchanting it makes the most.")
+  best:SetPoint("TOPLEFT", 12, -50)
+  best:SetPoint("RIGHT", ah, "LEFT", -4, 0)
   v.status = text(v, 10, T.dim)
   v.status:SetPoint("TOPLEFT", 12, -36)
   v.status:SetWidth(W - 24)
   v.scroll, v.content = T:Scroll(v)
-  v.scroll:SetPoint("TOPLEFT", 8, -52)
+  v.scroll:SetPoint("TOPLEFT", 8, -70)
   v.scroll:SetPoint("BOTTOMRIGHT", -6, 8)
   return v
 end
@@ -1224,10 +1300,16 @@ local function listRow(content, i)
   r.hl:SetColorTexture(1, 1, 1, 0.06)
   r.name = text(r, 11)
   r.name:SetPoint("LEFT", 4, 0)
-  r.name:SetPoint("RIGHT", -84, 0)
-  r.value = text(r, 11, nil, "RIGHT")
+  r.name:SetPoint("RIGHT", -(2 * SIDE_W + 12), 0)
+  r.vendor = text(r, 11, nil, "RIGHT")
+  r.vendor:SetPoint("RIGHT", -4, 0)
+  r.vendor:SetWidth(SIDE_W)
+  r.ah = text(r, 11, nil, "RIGHT")
+  r.ah:SetPoint("RIGHT", r.vendor, "LEFT", -4, 0)
+  r.ah:SetWidth(SIDE_W)
+  r.value = text(r, 11, nil, "RIGHT")   -- (across both columns: a recipe that makes no item, its cost)
   r.value:SetPoint("RIGHT", -4, 0)
-  r.value:SetWidth(80)
+  r.value:SetWidth(2 * SIDE_W + 4)
   r:SetScript("OnClick", function(self)
     if not self.id then return end
     pinRecipe(self.id)
@@ -1238,7 +1320,13 @@ local function listRow(content, i)
     GameTooltip:SetOwner(self, side())
     ns:TooltipAddLine(self.recName or "?", 1, 1, 1)
     if q and q.cost then ns:AddTooltipDoubleLine(GameTooltip, "Materials", ns.Money(q.cost), 0.8, 0.8, 0.8, 1, 1, 1) end
-    if q and q.brings then ns:AddTooltipDoubleLine(GameTooltip, "Brings", ns.Money(q.brings), 0.8, 0.8, 0.8, 1, 1, 1) end
+    for _, way in ipairs(q and { { "Auction house", q.ah, q.ahProfit, "ah" }, { "Vendor", q.vendor, q.vendorProfit, "vendor" }, { "Disenchanted", q.deCounts and q.de, q.deProfit, "disenchant" } } or {}) do
+      if way[2] then
+        local shown = ns.Money(way[2] * q.oq) .. (way[3] and ("  " .. signed(way[3])) or "")
+        local b = q.best == way[4] and 1 or 0.7
+        ns:AddTooltipDoubleLine(GameTooltip, way[1], shown, 0.8 * b, 0.8 * b, 0.8 * b, b, b, b)
+      end
+    end
     ns:TooltipAddLine("Click for its details", 0.5, 0.83, 0.61)
     GameTooltip:Show()
   end)
@@ -1248,10 +1336,14 @@ local function listRow(content, i)
 end
 
 local function drawList(v)
-  local rows = {}
-  for _, e in ipairs(listData or {}) do
-    if (state.list == "all" or e.rec.learned ~= false) and (not state.onlyProfit or (e.q.profit or 0) > 0) then rows[#rows + 1] = e end
+  local sort = listSort()
+  for _, h in ipairs(v.heads) do
+    local on = h.key == sort
+    local c = on and T.accent or T.dim
+    h.fs:SetText(ns.LocalizeText(h.label) .. (on and " v" or ""))
+    h.fs:SetTextColor(c[1], c[2], c[3], 1)
   end
+  local rows = ns.CraftListRows(listData, state.list, state.onlyProfit, sort)
   local w = v.scroll:GetWidth() or 0
   if w < 50 then w = W - 14 end   -- (not laid out yet the first time)
   w = w - 12
@@ -1261,8 +1353,13 @@ local function drawList(v)
     r:SetPoint("TOPLEFT", 0, -(i - 1) * 18)
     r:SetWidth(w)
     r.id, r.q, r.recName = e.rec.id, e.q, e.rec.n
-    r.name:SetText(colorName(e.rec))
-    r.value:SetText(ns.CraftRowText(e.q, e.rec.learned))
+    r.name:SetText((e.q.out and e.q.best == "disenchant" and "|cffb48ef0DE|r " or "") .. colorName(e.rec))
+    if e.q.out then
+      local a, b = ns.CraftSideTexts(e.q, e.rec.learned)
+      r.ah:SetText(a); r.vendor:SetText(b); r.value:SetText("")
+    else
+      r.ah:SetText(""); r.vendor:SetText(""); r.value:SetText(ns.CraftRowText(e.q, e.rec.learned))
+    end
     r:Show()
   end
   for i = #rows + 1, #listRows do listRows[i]:Hide() end
@@ -1270,7 +1367,8 @@ local function drawList(v)
   if v.scroll.UpdateScrollBar then v.scroll:UpdateScrollBar() end
   if listData then
     v.status:SetText(#rows == 0 and ns.LocalizeText("Nothing matches. Try All, or untick Only profitable.")
-      or ns.LocalizeText("%d recipes, most profit first"):format(#rows))
+      or ns.LocalizeText(sort == "ah" and "%d recipes, most auction house profit first" or sort == "vendor" and "%d recipes, most vendor profit first"
+        or "%d recipes, most profit first"):format(#rows))
   end
 end
 

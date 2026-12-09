@@ -203,12 +203,14 @@ local function schematicMats(s)
       local r1 = slot.reagents and slot.reagents[1]
       local item = r1 and number(r1.itemID)
       local qty = number(slot.quantityRequired) or (slot.quantityRequired == nil and 1) or nil
-      if item and item > 0 and qty then mats[#mats + 1] = { item, qty }
+      -- (A hotfix can take a material out by setting its number to 0: December 8.)
+      if item and item > 0 and qty then if qty > 0 then mats[#mats + 1] = { item, qty } end
       elseif qty ~= 0 and not (r1 and r1.currencyID) then ready = false end   -- (a currency is no item to buy)
     end
   end
   return mats, ready
 end
+ns.ReadSchematic = schematicMats
 
 -- Also returns false while the game hasn't got its materials ready.
 function ns:ReadRecipe(id, info)
@@ -332,6 +334,7 @@ function ns:CaptureTradeSkill()
   if waiting[profName] then lookAgain() end
   p.recipeCount = count
   if ns.CaptureRecipeBook then ns:CaptureRecipeBook(profName) end
+  if ns.CheckRecipes then ns:CheckRecipes(ids) end   -- (recipes the game couldn't tell us about at login)
   if count ~= (p.lastAnnounced or -1) and (count > 0 or not waiting[profName]) then
     ns:Print(("Saved %d %s recipes for %s."):format(count, profName, c.name or "?"))
     p.lastAnnounced = count

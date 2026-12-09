@@ -619,6 +619,9 @@ local function addLines(realTT, id, part, copyPrice)
     if on("tipBagSlot") then bagLines(tt, id) end
     -- Quests and crafts: one short line each; the lists with the details.
     if not details then summaryLines(tt, id, s) end
+    -- A writ this character has already done: the game doesn't say (Writs.lua).
+    local doneLine = on("tipCrate") and ns.WritDoneLine and ns:WritDoneLine(id)
+    if doneLine then ns:AddTooltipLine(tt, doneLine, 0.93, 0.52, 0.59, true) end
     lap("quests and crafts")
   end
 

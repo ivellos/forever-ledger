@@ -218,7 +218,7 @@ local PAGES = {
         { key = "tipUsedBy", label = "Crafts that use it", kind = "check",
           help = "Used in crafts (12): how many crafts use it, by profession, from every recipe we know. Hold Shift for their names and which of your characters' recipes use it." },
         { key = "tipCrate", label = "Crates and writs", kind = "check",
-          help = "On a Waylaid Crate: the cheapest way to fill it at today's prices. On a Craftsman's Writ: what it asks for, who to deliver it to, and the cheapest way to get the item." },
+          help = "On a Waylaid Crate: the cheapest way to fill it at today's prices. On a Craftsman's Writ: what it asks for, who to deliver it to, the cheapest way to get the item, and whether this character has already done it." },
         { key = "tipBagSlot", label = "Bag price per slot", kind = "check",
           help = "On a bag: what one slot costs at today's cheapest price (auction house or vendor), and the cheapest bag per slot right now." },
       } },
@@ -270,7 +270,7 @@ local PAGES = {
     rows = {
       { sub = "Crafting profits" },
       { key = "craftPanel", label = "Panel beside the profession window", kind = "check", after = function() if ns.RefreshCraftPanel then ns:RefreshCraftPanel() end end,
-        help = "The selected recipe's profit, what it brings on the auction house, from a vendor or disenchanted, its materials and what a skill point costs; and a Most profit list. The coin tab beside the window shows or hides it too." },
+        help = "The selected recipe's profit, what it brings on the auction house, from a vendor or disenchanted, its materials and what a skill point costs; and a Most profit list with auction house and vendor profit side by side. The coin tab beside the window shows or hides it too." },
       { key = "craftRows", label = "Profit on each recipe in the list", kind = "check", after = function() if ns.RedrawCraftRows then ns.RedrawCraftRows() end end,
         help = "The profit per craft at the right of each recipe in the game's list: green makes money, red loses it, gray for recipes not learned yet, ? when a material has no price. Enchants show what they cost." },
       { key = "craftReagents", label = "Prices beside the recipe's materials", kind = "check", after = function() if ns.RedrawCraftRows then ns.RedrawCraftRows(); ns:RefreshCraftPanel() end end,

@@ -429,6 +429,26 @@ T.test("An item wanted at two prices: the low one is never passed", function()
   done()
 end)
 
+T.test("A purchase over a line's price isn't counted for it, even when the others are full", function()
+  -- (Codex review, December 7: two at 90c filled the 100c material and then the 50c line.)
+  local list = ownAndMaterial(1, 1, 50, 100)
+  price(GEAR, { m = 40, q = 3, l = "40:3" })
+  ns:NoteListPurchase(GEAR, 2, 90)
+  T.eq(list.matBought[GEAR], 1); T.eq(list.items[1].bought, nil)
+  list = ownAndMaterial(1, 1, 50, 100)
+  ns:NoteListPurchase(GEAR, 1, 200)
+  T.eq(list.items[1].bought, nil, "over both"); T.eq(list.matBought, nil)
+  -- Bought at any price: counts whatever it cost.
+  list.items[1].max = -1
+  ns:NoteListPurchase(GEAR, 1, 99999)
+  T.eq(list.items[1].bought, 1)
+  -- The price not known: items first, as before.
+  list = ownAndMaterial(1, 1, 50, 100)
+  ns:NoteListPurchase(GEAR, 2)
+  T.eq(list.items[1].bought, 1); T.eq(list.matBought[GEAR], 1)
+  done()
+end)
+
 T.test("Two Craft lines for one item share a craft that makes two", function()
   local list = ownAndMaterial(1, 1, 100, 100)
   ns.db.chars.gears.profs.Engineering.recipes[71].oq = 2

@@ -52,7 +52,7 @@
 - **In the profession window:** each recipe's profit per craft in the game's own list, and a panel beside it: what it sells for on the auction house, to a vendor or by disenchanting, its materials bought or made (whichever is cheaper), what a skill point costs, the most profitable recipes, learned or not, and Add materials to a shopping list.
 - **Professions:** every recipe of your professions, even ones you haven't seen yet, who knows it, where to get it, the skill needed and profit per craft; filter by where it's from or what you can learn now, and sort by any column. Trainers, Crates and Writs are tabs beside them.
 - **Waylaid Crates:** the cheapest way to fill each crate at today's prices, and gold per Merchant's Favor.
-- **Craftsman's Writs:** every writ order, the cheapest way to get what it asks for (bought or made), and what each point of reputation costs; put what you need on a shopping list in one click.
+- **Craftsman's Writs:** every writ order, the cheapest way to get what it asks for (bought or made), what each point of reputation costs, and which ones this character has already done; put what you need on a shopping list in one click.
 - **Quick disenchant:** Ctrl+Alt-click gear in your bags to disenchant it, or tick items in the Disenchant window and click once per item.
 - **Customer finder and ads:** spots people in chat asking for what your character can do (enchanting, crafted items, Mage water and portals, Warlock summons, lockpicking), with Whisper and Invite buttons, one-click ads for Trade, and a Silence button.
 

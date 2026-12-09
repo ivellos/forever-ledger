@@ -10,7 +10,7 @@ end
 ns.PREFIX = "|cffb9a2ffForever Ledger:|r"
 
 local DEFAULTS = {
-  schema = 14,
+  schema = 15,
   charRealm = {},   -- [full name] = the realm last read for that character, for when the game gives none (schema 11)
   ahPos = {},       -- [charKey] = { point, relativePoint, x, y }: where that character moved the auction house window (AHMove.lua, schema 13)
   profAliases = {}, -- [the game's name for a profession] = English key (Professions.lua, schema 10)
@@ -62,7 +62,7 @@ local DEFAULTS = {
   shopping = { lists = {} }, -- shopping lists: { lists = { { name, on, items = { { id, max, qty } } } }, current } (ShoppingLists.lua)
   watchItems = {},   -- [itemID] = { max = copper or nil for the vendor price, t = added }: watched items (Watched.lua)
   groups = { user = {}, added = {}, removed = {}, rules = {}, saved = {}, nextId = 1 }, -- groups and rules, account-wide (Groups.lua: shapes there)
-  settings = { source = "auto", maxAgeHours = 12, tooltip = true, debug = false, watch = {}, ahCut = 5, margin = 10, actionSeconds = 3, skipChars = {}, minimap = true, minimapAngle = 200, dealSound = true, dealScreen = true, dealChat = true, sellGuard = true, watchResume = true, stackTwoClicks = false, sessionValue = "best", sessionAtLogin = false, craftPanel = true, craftRows = true, craftReagents = true, craftCookBonus = 0, saleSound = true, deRolls = true, keepGold = 0, postUndercut = 0, postHours = 24, chainUsualCap = true, startPrices = true, adChannel = "trade", vendorItemsAH = false, undercutAlerts = true, undercutSound = true, updateNotice = true, priceHelper = true, soldSummary = true,
+  settings = { source = "auto", maxAgeHours = 12, tooltip = true, debug = false, watch = {}, ahCut = 5, margin = 10, actionSeconds = 3, skipChars = {}, minimap = true, minimapAngle = 200, dealSound = true, dealScreen = true, dealChat = true, sellGuard = true, watchResume = true, stackTwoClicks = false, sessionValue = "best", sessionAtLogin = false, craftPanel = true, craftRows = true, craftReagents = true, craftSort = "best", craftCookBonus = 0, saleSound = true, deRolls = true, keepGold = 0, postUndercut = 0, postHours = 24, chainUsualCap = true, startPrices = true, adChannel = "trade", vendorItemsAH = false, undercutAlerts = true, undercutSound = true, updateNotice = true, priceHelper = true, soldSummary = true,
     dealUsualPct = 20, dealWindow = "all", dealVendorPct = 10, dealVendorMin = 0, dealHistory = "auto", dealUsualMin = 1000, dealShowThin = false, dealsSort = {}, window = {}, ahHighlight = true, ahTabs = true, ahMove = true, dashboard = {}, ledger = {}, goldMaking = {}, writs = {}, crateTab = {}, quickDE = true, quickDEKey = "ctrlalt", deFinder = {}, crates = true, recipes = {}, openFlips = true, customers = true, customerSound = true, customerWindow = true, customerChat = false,
     svcCrafting = true, svcFood = true, svcPortal = true, svcSummon = true, svcLockpick = true,
     -- Buy queue (BuyQueue.lua): what goes in it, scroll anywhere to buy, the side panel's tab.
@@ -1490,6 +1490,17 @@ ns:On("ADDON_LOADED", function(name)
     ForeverLedgerDB.hourProfile = ForeverLedgerDB.hourProfile or {}
     ForeverLedgerDB.schema = 14
   end
+  -- Schema 15 (December 8): writs' coin pouches pay about twice as much since a hotfix, so
+  -- what they paid before moves to pouch.old and new ones are counted from zero (Writs.lua).
+  if ForeverLedgerDB.schema < 15 then
+    for _, p in pairs(type(ForeverLedgerDB.pouches) == "table" and ForeverLedgerDB.pouches or {}) do
+      if type(p) == "table" and p.from ~= "crate" and (p.n or 0) > 0 then
+        p.old = { n = p.n, sum = p.sum, lo = p.lo, hi = p.hi }
+        p.n, p.sum, p.lo, p.hi = 0, 0, nil, nil
+      end
+    end
+    ForeverLedgerDB.schema = 15
+  end
   -- Tooltip size (November 29): "compact" became the normal short tooltip ("full"), and
   -- "all" is new. Every load, as a profile can be imported with the old value.
   for _, t in ipairs({ ForeverLedgerDB.settings or {}, ForeverLedgerDB.settingsAccount or {} }) do
@@ -1750,6 +1761,8 @@ function ns:MergeData(data, via)
   elseif (nPrices > 0 or nVendor > 0) and ns.InvalidateValues then ns:InvalidateValues() end
   -- A partner's or an import's professions under a translated name (Codex review, November 19).
   if nChars > 0 and ns.NormalizeProfessions then ns.NormalizeProfessions(db) end
+  -- Recipes from before a hotfix, from a partner whose addon is older (RecipeCheck.lua).
+  if nChars > 0 and ns.FixSavedRecipes then ns:FixSavedRecipes(db) end
   return nChars, nPrices, nVendor, nBags, nBooks
 end
 
@@ -1887,6 +1900,8 @@ function ns:ApiReport()
   try("PvP server", function() return C_PvP and C_PvP.IsWarModeDesired and C_PvP.IsWarModeDesired(), IsPVPTimerRunning and IsPVPTimerRunning() end)
   try("Server type", function() return GetCVar and GetCVar("realmName"), GetCVar and GetCVar("portal") end)
   try("Riding", function() return ns.RidingReport and ns:RidingReport() end)
+  try("Recipes checked", function() return ns.RecipeCheckReport and ns.RecipeCheckReport() or "not loaded" end)
+  try("Writs done", function() return ns.WritsDoneReport and ns.WritsDoneReport() or "not loaded" end)
   try("Profession window", function() return ns.CraftPanelReport and ns.CraftPanelReport() or "not loaded" end)
   -- Legacy perks (Master Chef, Bartering, Working Overtime; Frank, December 2): how the game
   -- shows them to addons, to read each character's ranks instead of typing them in.

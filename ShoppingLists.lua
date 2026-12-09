@@ -1041,12 +1041,17 @@ end
 -- have), only up to what each line still needs. A list can want an item on a line of its own
 -- and as a material too, each up to its own price: with what one cost (each), it goes to the
 -- lowest of the prices that allow it, so the line with the higher one can still buy dearer
--- ones and the other never counts one over its price (Codex review, December 7). Otherwise
--- items first, then materials. A line with no limit on how many comes after the rest.
+-- ones and the other never counts one over its price; one over every line's price here is left
+-- for a later list, or counts for none (Codex reviews, December 7). When the price isn't
+-- known: items first, then materials. A line with no limit on how many comes after the rest.
 local function creditOrder(needs, each)
   for i, n in ipairs(needs) do
     n.i = i
+    if n.any then n.limit = math.huge end   -- (at any price)
     n.fits = each and n.limit and n.limit >= each or false
+  end
+  if each then
+    for i = #needs, 1, -1 do if not needs[i].fits then table.remove(needs, i) end end
   end
   table.sort(needs, function(a, b)
     if a.fits ~= b.fits then return a.fits end
@@ -1068,11 +1073,12 @@ function ns:NoteListPurchase(id, qty, each)
       local needs = {}
       for _, e in ipairs(list.items) do
         if e.id == id and e.mode ~= "craft" and not e.done then
-          needs[#needs + 1] = { e = e, n = ns:ListWant(e) - (e.bought or 0), limit = (ns:ItemLimit(list, e)) }
+          local limit, kind = ns:ItemLimit(list, e)
+          needs[#needs + 1] = { e = e, n = ns:ListWant(e) - (e.bought or 0), limit = limit, any = kind == "any" }
         end
       end
       for _, m in ipairs((ns:ListMaterials(list))) do
-        if m.id == id then needs[#needs + 1] = { n = m.buy, limit = m.limit } end
+        if m.id == id then needs[#needs + 1] = { n = m.buy, limit = m.limit, any = select(2, ns:MaterialLimit(list, id)) == "any" } end
       end
       for _, need in ipairs(creditOrder(needs, each)) do
         local add = math.min(qty, need.n)

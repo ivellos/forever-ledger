@@ -522,3 +522,35 @@ T.test("Recipe capture: a recipe with one material not there yet isn't saved or 
   C_TradeSkillUI, ns.RefreshUI = old, oldRefresh
   if not ok then error(err, 0) end
 end)
+
+-- A player, December 8: auction house and vendor profit side by side, to sort by either.
+T.test("Most profit: auction house and vendor profit, each on its own", function()
+  fresh()
+  local q = ns:RecipeQuote(SATCHEL)
+  T.eq(q.ahProfit, q.ah - 90); T.eq(q.vendorProfit, 100 - 90)
+  local two = ns:RecipeQuote({ r = SATCHEL.r, oq = 2, out = SACK, d = 0 })
+  T.eq(two.vendorProfit, 2 * 100 - 90, "for all one craft makes")
+  local a, v = ns.CraftSideTexts(q, true)
+  T.ok(a:find("7fd39c", 1, true), "the better one in color"); T.ok(v:find("8c8c8c", 1, true), "the other gray")
+  a, v = ns.CraftSideTexts({ vendorProfit = 5 }, true)
+  T.ok(a:find("-", 1, true) and not a:find("+", 1, true), "no auction house price"); T.ok(v:find("+", 1, true))
+  a, v = ns.CraftSideTexts({ missing = 1 }, true)
+  T.ok(a:find("?", 1, true) and v:find("?", 1, true))
+end)
+
+T.test("Most profit: sorted by either column, and only profitable goes by the same", function()
+  local function row(n, best, ah, vendor, learned) return { rec = { n = n, learned = learned }, q = { profit = best, ahProfit = ah, vendorProfit = vendor } } end
+  -- (As the list comes: the best way first.)
+  local list = { row("A", 90, 90, -5), row("B", 60, 10, 60), row("C", 40, nil, 40), row("D", 30, 30, nil, false), row("E", -5, -9, -5), row("F") }
+  local function names(...)
+    local out = {}
+    for _, e in ipairs(ns.CraftListRows(list, ...)) do out[#out + 1] = e.rec.n end
+    return table.concat(out)
+  end
+  T.eq(names("all", false, "best"), "ABCDEF")
+  T.eq(names("all", false, "ah"), "ADBECF", "no price at the end, best first")
+  T.eq(names("all", false, "vendor"), "BCAEDF")
+  T.eq(names("known", true, "best"), "ABC")
+  T.eq(names("known", true, "ah"), "AB")
+  T.eq(names("known", true, "vendor"), "BC")
+end)
