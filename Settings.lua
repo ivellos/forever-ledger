@@ -204,7 +204,7 @@ local PAGES = {
           help = "Worth to you and Buy at or below include crafting it into something (any of your characters' recipes) or converting it, like splitting an essence. Turn off if you'd rather not count what your alts could make." },
         { key = "tipBuy", label = "Buy at or below", kind = "check",
           help = "The most worth paying for it, after your safety margin. Green when it's already cheaper." },
-        { key = "tipNeutral", label = "Booty Bay, when it pays clearly more", kind = "check",
+        { key = "tipNeutral", label = "Neutral AH, when it pays clearly more", kind = "check",
           help = "One line, only on items that bring at least 25% more at the neutral auction house (Booty Bay, Gadgetzan, Everlook) after its 15% cut, from your last scan there. Off by default; the Deals tab's Booty Bay view lists them all." },
         { sub = "Uses and quests" },
         { key = "tipQuest", label = "Quests that need it", kind = "check",

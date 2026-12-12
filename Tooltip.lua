@@ -668,7 +668,7 @@ local function addLines(realTT, id, part, copyPrice)
     if s.tipNeutral and not ns.neutralAH and ns.NeutralCompare then
       local c = ns:NeutralCompare(id)
       if c and c.gain > 0 and c.pct >= 0.25 then
-        ns:AddTooltipDoubleLine(tt, "  Booty Bay (15% cut)", ns.LocalizeText("%s, |cff7fd39c+%d%%|r %s"):format(ns.Money(c.there),
+        ns:AddTooltipDoubleLine(tt, "  Neutral AH (15% cut)", ns.LocalizeText("%s, |cff7fd39c+%d%%|r %s"):format(ns.Money(c.there),
           math.floor(c.pct * 100 + 0.5), "|cff999999" .. ns.Age(c.t) .. "|r"), 0.7, 0.7, 0.7, 1, 1, 1)
       end
     end

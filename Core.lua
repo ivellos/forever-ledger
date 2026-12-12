@@ -722,6 +722,13 @@ end
 -- Elwynn 1429): Stranglethorn Vale 1434 (Booty Bay), Tanaris 1446 (Gadgetzan), Winterspring
 -- 1452 (Everlook), the only auction houses in those zones.
 local NEUTRAL_MAPS = { [1434] = true, [1446] = true, [1452] = true }
+-- The player's faction's auction house by name, "Alliance AH": where you stand is no help when
+-- comparing it with the neutral one (a player on Discord, December 9: "buy at Booty Bay, sell
+-- here", read at Booty Bay).
+function ns.FactionAHName()
+  local en, own = UnitFactionGroup and UnitFactionGroup("player")
+  return ns.LocalizeText("%s AH"):format(own or en or ns.LocalizeText("Your"))
+end
 local NEUTRAL_TOWNS = { ["Booty Bay"] = true, ["Gadgetzan"] = true, ["Everlook"] = true }
 ns.NEUTRAL_MAPS = NEUTRAL_MAPS
 function ns.IsNeutralAuctioneer()
@@ -1851,7 +1858,7 @@ function ns:ApiReport()
     "Enum.AuctionHouseFilter.PoorQuality", "Enum.AuctionHouseSortOrder.Name",
     -- Our tabs in the auction house window (AHTabs.lua), the groups (Groups.lua).
     "PanelTemplates_TabResize", "PanelTemplates_SelectTab", "PanelTemplates_DeselectTab", "C_Item.GetItemInfoInstant", "C_Item.GetItemQualityByID",
-    "C_AuctionHouse.GetItemCommodityStatus", "C_AuctionHouse.GetQuoteDurationRemaining", "C_AuctionHouse.IsThrottledMessageSystemReady", "C_CVar.SetCVar", "SetOverrideBindingClick",
+    "C_AuctionHouse.GetItemCommodityStatus", "C_Item.GetItemMaxStackSizeByID", "C_AuctionHouse.GetQuoteDurationRemaining", "C_AuctionHouse.IsThrottledMessageSystemReady", "C_CVar.SetCVar", "SetOverrideBindingClick",
     "Enum.TooltipDataLineType.SellPrice",
     "AHledgerAPI.GetPrice", "C_AddOnProfiler.GetAddOnMetric", "Enum.AddOnProfilerMetric.LastTime", "Auctionator.API.v1.GetAuctionPriceByItemID", "TSM_API.GetCustomPriceValue", "AucAdvanced.API.GetMarketValue",
     -- Pets (owner, September 30: planning a pet collection module; Forever's collection

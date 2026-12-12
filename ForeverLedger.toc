@@ -4,6 +4,7 @@
 ## Author: Forever Ledger
 ## Version: @project-version@
 ## SavedVariables: ForeverLedgerDB
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## X-Curse-Project-ID: 1720193
 ## X-Wago-ID: qGYBBzNg
 
