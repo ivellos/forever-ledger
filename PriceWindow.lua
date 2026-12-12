@@ -54,6 +54,9 @@ function ns:ItemPriceSummary(id, suffix)
     -- The month's usual price, as shopping lists and deals use it (3 days of scans at least).
     local st = ns.PriceStats and ns:PriceStats(id, "month")
     s.usual = st and st.points >= 3 and st.usual or nil
+    -- Until then the bundled starting price, as the tooltip shows (Frank, December 7). Kept
+    -- apart from usual, which a craft's profit can fall back on; none for a gear version.
+    if not s.usual and ns.BaselinePrice then s.startUsual = ns:BaselinePrice(id) end
   end
   s.scanned = rec and rec.t
 
@@ -102,40 +105,52 @@ function ns:ItemPriceSummary(id, suffix)
     end
   end
 
-  -- Crafting it: materials at what buying them costs today (auction house, or a vendor
-  -- where that's cheaper), against what selling one brings.
-  local recipe = ns.RecipeFor and ns:RecipeFor(id)
-  if recipe and recipe.r and #recipe.r > 0 then
-    local c = { prof = recipe.prof, who = recipe.who, classic = recipe.classic, oq = math.max(recipe.oq or 1, 1), mats = {} }
-    local total = 0
-    for _, r in ipairs(recipe.r) do
-      local qty = r[2] or 1
-      local cost = ns.CostToBuy and ns:CostToBuy(r[1], qty)
-      local mb, mk, ma = ns:ItemLocations(r[1])
-      c.mats[#c.mats + 1] = { id = r[1], qty = qty, cost = cost, have = mb + mk + ma }
-      if cost then total = total + cost else c.missing = c.missing or r[1] end
-    end
-    if not c.missing then c.cost = total / c.oq end
-    -- What one sells for: the auction house value Worth to you shows (the lower of today's
-    -- price and the usual one, after the cut and one unsold listing's deposit), so the two
-    -- never disagree (owner's screenshot, November 8: Bolt of Silk Cloth showed 59c profit
-    -- at 8s 55c while Worth to you said 7s 35c).
-    local ah
-    if not suffix and ns.Options then
-      for _, o in ipairs(ns:Options(id)) do
-        if o.kind == "ah" then ah = o; break end
-      end
-    end
-    if ah then
-      c.sells, c.deposit = ah.value, ah.deposit or 0
-    else
-      local price = s.usual or s.cheapest
-      if price then c.sells, c.deposit = ns:AuctionSaleValue(id, price) end
-    end
-    if c.cost and c.sells then c.profit = c.sells - c.cost end
-    s.craft = c
-  end
+  s.craft = ns:CraftQuote(id, suffix, s.usual or s.cheapest, true)
   return s
+end
+
+-- Crafting it: materials at what buying them costs today (auction house, or a vendor
+-- where that's cheaper), against what selling one brings. Shared by the price window and
+-- tooltips (Craft it). fallback: the price to value a sale at when there's no auction
+-- house way (a version of gear); withHave: also count each material you have (slower);
+-- recipe: a recipe to quote ({ r, oq, prof }) instead of the one RecipeFor picks.
+-- Returns { prof, who, classic, oq, mats = { { id, qty, cost, have } }, cost (each),
+-- missing, sells, deposit, profit } or nil when no recipe makes it.
+function ns:CraftQuote(id, suffix, fallback, withHave, recipe)
+  recipe = recipe or (ns.RecipeFor and ns:RecipeFor(id))
+  if not (recipe and recipe.r and #recipe.r > 0) then return end
+  local c = { prof = recipe.prof, who = recipe.who, classic = recipe.classic, oq = math.max(recipe.oq or 1, 1), mats = {} }
+  local total = 0
+  for _, r in ipairs(recipe.r) do
+    local qty = r[2] or 1
+    local cost = ns.CostToBuy and ns:CostToBuy(r[1], qty)
+    local have
+    if withHave then
+      local mb, mk, ma = ns:ItemLocations(r[1])
+      have = mb + mk + ma
+    end
+    c.mats[#c.mats + 1] = { id = r[1], qty = qty, cost = cost, have = have }
+    if cost then total = total + cost else c.missing = c.missing or r[1] end
+  end
+  if not c.missing then c.cost = total / c.oq end
+  -- What one sells for: the auction house value Worth to you shows (the lower of today's
+  -- price and the usual one, after the cut and one unsold listing's deposit), so the two
+  -- never disagree (owner's screenshot, November 8: Bolt of Silk Cloth showed 59c profit
+  -- at 8s 55c while Worth to you said 7s 35c). Not a starting price: no profit until a scan
+  -- has seen one listed.
+  local ah
+  if not suffix and ns.Options then
+    for _, o in ipairs(ns:Options(id)) do
+      if o.kind == "ah" and not o.starting then ah = o; break end
+    end
+  end
+  if ah then
+    c.sells, c.deposit = ah.value, ah.deposit or 0
+  elseif fallback then
+    c.sells, c.deposit = ns:AuctionSaleValue(id, fallback)
+  end
+  if c.cost and c.sells then c.profit = c.sells - c.cost end
+  return c
 end
 
 ---------------------------------------------------------------------------
@@ -331,14 +346,24 @@ local function drawGraph(g, pts, flats, hourly)
     pos = function(p) return p.week and p.day + 3 or p.day end
     joinGap = 8
   end
-  local inRange = {}
+  -- (lead: hour by hour, the last point before the range, whose price leads in from the
+  -- left edge until the first scan in it)
+  local inRange, lead = {}, nil
   for _, p in ipairs(pts) do
     local at = pos(p)
-    if not hourly or (at >= from and at <= to) then inRange[#inRange + 1] = p end
+    if not hourly or (at >= from and at <= to) then inRange[#inRange + 1] = p
+    elseif at < from then lead = p end
   end
   pts = inRange
+  g.held = false
 
   local lo, hi, qmax, first
+  -- (a price from before the range still draws, held across it, when the range has no scan)
+  if hourly and lead then
+    for _, v in ipairs({ lead.cheapest, lead.typical }) do
+      lo, hi = lo and math.min(lo, v) or v, hi and math.max(hi, v) or v
+    end
+  end
   for _, p in ipairs(pts) do
     for _, v in ipairs({ p.cheapest, p.typical }) do
       lo, hi = lo and math.min(lo, v) or v, hi and math.max(hi, v) or v
@@ -459,25 +484,71 @@ local function drawGraph(g, pts, flats, hourly)
       end
     end
 
-    -- The price lines: typical first, cheapest on top. Points further apart than joinGap
-    -- (no scans in between) aren't joined.
+    -- Which hours had a scan: a thin strip under the graph, so it's plain how much of the
+    -- line rests on scans (Frank, November 29: the graphs were a dot here and there).
+    if hourly then
+      for _, p in ipairs(pts) do
+        if p.hour then
+          local left = math.max(PAD_L, x(p.hour * 3600))
+          local right = math.min(PAD_L + plotW, x(p.hour * 3600 + 3600))
+          if right - left >= 1 then
+            local t = nextTex()
+            t:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.45)
+            t:ClearAllPoints()
+            t:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", left, PAD_B - 3)
+            t:SetSize(right - left, 2)
+          end
+        end
+      end
+    end
+
+    -- Dotted: the price held from one scan to the next, across time with no scans: along
+    -- at the old price, then up or down to the new one.
+    local function dotted(x1, y1, x2, y2, c)
+      x1, x2 = math.max(PAD_L, x1), math.min(PAD_L + plotW, x2)
+      for sx = x1 + 3, x2 - 2, 6 do
+        local t = nextTex()
+        t:SetColorTexture(c[1], c[2], c[3], 0.7)
+        t:ClearAllPoints()
+        t:SetPoint("LEFT", g, "BOTTOMLEFT", sx, y1)
+        t:SetSize(3, 1.5)
+      end
+      if y2 and math.abs(y2 - y1) >= 4 and x2 >= PAD_L then
+        for sy = math.min(y1, y2) + 2, math.max(y1, y2) - 2, 6 do
+          local t = nextTex()
+          t:SetColorTexture(c[1], c[2], c[3], 0.7)
+          t:ClearAllPoints()
+          t:SetPoint("BOTTOM", g, "BOTTOMLEFT", x2, sy)
+          t:SetSize(1.5, 3)
+        end
+      end
+      g.held = true
+    end
+
+    -- The price lines: typical first, cheapest on top. Points close together are joined;
+    -- further apart than joinGap (no scans in between), the last price is held, dotted,
+    -- until the next. Hour by hour the price before the range leads in from the left
+    -- edge; the newest is held on to now (or today), dotted too.
+    local endAt = hourly and math.min(time(), to) or d
     for _, key in ipairs({ "typical", "cheapest" }) do
       local c = key == "cheapest" and GOLD or BLUE
       local prev
+      if hourly and lead and lead[key] then prev = { at = pos(lead), x = PAD_L, y = y(lead[key]), lead = true } end
       for _, p in ipairs(pts) do
         local v = p[key]
         if v then
           local at = pos(p)
           local px, py = x(at), y(v)
           -- (a day's own point, in an hour-by-hour range, joins the next day's: 36 hours)
-          local joined = prev and at - prev.at <= ((p.allDay or prev.allDay) and 36 * 3600 or joinGap)
+          local joined = prev and not prev.lead and at - prev.at <= ((p.allDay or prev.allDay) and 36 * 3600 or joinGap)
           if joined and g.CreateLine then
             local l = nextLine()
             l:SetColorTexture(c[1], c[2], c[3], key == "cheapest" and 1 or 0.8)
             l:SetStartPoint("BOTTOMLEFT", g, prev.x, prev.y)
             l:SetEndPoint("BOTTOMLEFT", g, px, py)
           elseif not joined then
-            -- A point on its own: a small dot, so a single day still shows.
+            if prev then dotted(prev.x, prev.y, px, py, c) end
+            -- The point itself as a small dot, so a single scan still shows.
             local t = nextTex()
             t:SetColorTexture(c[1], c[2], c[3], 1)
             t:ClearAllPoints()
@@ -487,6 +558,12 @@ local function drawGraph(g, pts, flats, hourly)
           prev = { at = at, x = px, y = py, allDay = p.allDay }
           if key == "cheapest" then g.pts[#g.pts + 1] = { x = px, p = p } end
         end
+      end
+      -- Held on to now: more than an hour (hour by hour) or a day since the last scan.
+      if prev and not prev.lead and endAt - prev.at > (hourly and 3600 or 1) then
+        dotted(prev.x, prev.y, x(endAt), nil, c)
+      elseif prev and prev.lead then
+        dotted(PAD_L, prev.y, x(endAt), nil, c)   -- (no scan in the range at all)
       end
     end
 
@@ -885,7 +962,8 @@ function ns:RefreshPriceWindow()
   if s.listed and s.listed > 0 then nowSub = count(s.listed) .. " listed" .. (s.scanned and (", " .. ns.Age(s.scanned)) or "")
   else nowSub = s.scanned and ns.Age(s.scanned) or "" end
   local tiles = {
-    { state.suffix and "Usual cheapest" or "Usual price", s.usual and ns.Money(s.usual) or dim("too new"), s.usual and "this month" or "needs 3 days of scans" },
+    { state.suffix and "Usual cheapest" or "Usual price", s.usual and ns.Money(s.usual) or s.startUsual and ns.Money(s.startUsual) or dim("too new"),
+      s.usual and "this month" or s.startUsual and "starting price" or "needs 3 days of scans" },
     { "Trend", trend or dim("too new"), trend and "7 days vs 14 before" or "needs about 10 days" },
     { "Cheapest now", now, nowSub },
     { "You have", count(s.have.total), haveSub },
@@ -937,7 +1015,7 @@ function ns:RefreshPriceWindow()
   local pts
   if hourly then
     local from, to = ns.PriceHourAxis(state.range)
-    pts = state.suffix and {} or ns.PriceHourPoints(ns:PriceSeriesHourly(id, math.floor(from / 3600) - 1),
+    pts = state.suffix and {} or ns.PriceHourPoints(ns:PriceSeriesHourly(id, math.floor(from / 3600) - 7 * 24),
       ns:PriceSeries(id, nil, 9), from, to)
   else
     pts = ns:PriceSeries(id, state.suffix, state.range)
@@ -946,6 +1024,7 @@ function ns:RefreshPriceWindow()
   for _, fl in ipairs(drawGraph(f.graph, pts, flats, hourly)) do
     legend[#legend + 1] = (fl[2] == PURPLE and "|cffcc8fe6- -|r " or "|cff7fd39c- -|r ") .. fl[3]
   end
+  if f.graph.held then legend[#legend + 1] = "|cfff2c759. . .|r no scan, last price" end
   place(f.legend, x0 + 12, gTop + GRAPH_H - 18, gw - 24)
   -- The hover hint only where it fits (owner's screenshot, November 8: "hover for each..."
   -- with a vendor price and a cost to craft in the legend).

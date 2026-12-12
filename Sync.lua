@@ -22,11 +22,14 @@ local BOOKS_TRIES = 3        -- sends with no reply before waiting for the next 
 local REASSEMBLE_TIMEOUT = 120   -- seconds with nothing new for a half-received message
 local CATCHUP_DAYS = 14      -- finished days of price history a partner can fill in
 local CATCHUP_POLL = 2       -- seconds between checks for a quiet moment to send the next day
+local CATCHUP_HOURS = 7 * 24  -- finished hours of hour-by-hour prices a partner can fill in (History.lua keeps a week)
+local HOUR_BATCH = 24         -- hours from a partner merged together (each merge rebuilds the item's week)
 
 local queue, sending = {}, false
 local incoming = {}          -- [sender .. id] = { parts, n, got, t }
 local partnerOnline = false
 local lastSentTo             -- when a message was last sent, for hiding "no player named" errors
+local armFilter              -- (below: the chat filter, only for a few seconds after a whisper)
 local test                   -- running /fl sync test
 local ping                   -- running /fl sync ping: { name, ok, failed }
 local counter = 0
@@ -38,6 +41,7 @@ local booksSent              -- books on their way: { to = cursor, waitUntil = G
 local askedFor               -- who the question about gold and sales was about
 local catchUp                -- price history days on their way: { days = { { day, markets } }, i }
 local historyGot             -- days of price history received in this catch-up: { days, items }
+local hourBuf                -- hours received but not merged yet: { n, m = { [market] = { [hour] = packed } } }
 local lastBooksIn            -- the last books received, for /fl sync books: { t, chars, entries, to, merged }
 
 -- In Forever, UnitName's second value is the last name ("Iveilos", "Veren"), not a server.
@@ -89,6 +93,7 @@ local function pump()
   if m.urgent then front = front - 1 end
   local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, m.text, "WHISPER", m.to)
   lastSentTo = GetTime()
+  armFilter()
   local sent = ok and (result == nil or result == true or result == 0)
   if not sent then
     table.insert(queue, 1, m)
@@ -101,12 +106,15 @@ local function pump()
   C_Timer.After(SEND_GAP, pump)
 end
 
-local function send(payload, to, urgent)
+-- stillOwner (optional): checked after a sliced serialization; if it says no, nothing is
+-- queued (a newer build took over meanwhile) and send returns 0, true.
+local function send(payload, to, urgent, sliced, stillOwner)
   if not to then return 0 end
   to = fullName(to)
+  local text = ns.Serialize(payload, sliced)
+  if stillOwner and not stillOwner() then return 0, true end
   counter = counter + 1
   local id = ("%d%d"):format(time() % 100000, counter)
-  local text = ns.Serialize(payload)
   local n = math.ceil(#text / CHUNK)
   for i = 1, n do
     local piece = { to = to, text = ("%s:%d:%d:"):format(id, i, n) .. text:sub((i - 1) * CHUNK + 1, i * CHUNK) }
@@ -160,9 +168,40 @@ local function failed()
   end
 end
 
-if ChatFrame_AddMessageEventFilter then
-  ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", function(_, _, msg) return notFound(msg) end)
+-- The filter that hides that message is only in place for a few seconds after each whisper.
+-- A chat filter runs inside the chat window's own code, and once it has run, the rest of
+-- that code counts as Forever Ledger's: on a hidden system message (players' names are
+-- hidden from addons now) the chat window then failed with "attempt to perform string
+-- conversion on a secret string value (execution tainted by 'ForeverLedger')" (Frank's
+-- BugSack, November 29, 33 times). Never in an instance or a fight, where more is hidden;
+-- there the message shows, and the event below still stops the sending.
+local FILTER_SECONDS = 6
+local filterOn, filterGen = false, 0
+local function chatFilter(_, _, msg) return notFound(msg) end
+local function filterOff()
+  if filterOn and ChatFrame_RemoveMessageEventFilter then
+    ChatFrame_RemoveMessageEventFilter("CHAT_MSG_SYSTEM", chatFilter)
+  end
+  filterOn = false
 end
+armFilter = function()
+  if not (ChatFrame_AddMessageEventFilter and ChatFrame_RemoveMessageEventFilter) then return end
+  local inside = IsInInstance and IsInInstance()
+  if inside or (InCombatLockdown and InCombatLockdown()) then filterOff(); return end
+  if not filterOn then
+    ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", chatFilter)
+    filterOn = true
+  end
+  filterGen = filterGen + 1
+  local gen = filterGen
+  C_Timer.After(FILTER_SECONDS, function() if gen == filterGen then filterOff() end end)
+end
+-- A fight or an instance starting within those seconds takes it off at once (Codex review
+-- of 08249c8); the next whisper outside them puts it back.
+ns:On("PLAYER_REGEN_DISABLED", filterOff)
+local function offInside() if IsInInstance and IsInInstance() then filterOff() end end
+ns:On("PLAYER_ENTERING_WORLD", offInside)
+ns:On("ZONE_CHANGED_NEW_AREA", offInside)
 ns:On("CHAT_MSG_SYSTEM", function(msg)
   if notFound(msg) and (ping or test or #queue > 0 or partnerOnline) then failed() end
 end)
@@ -191,9 +230,20 @@ local function changes(since)
   local watch = {}
   for _, id in ipairs(ns:WatchList()) do watch[id] = true end
   local priceSince = math.max(since, now - PRICE_HOURS * 3600)
-  for market, items in pairs(ns.db.prices) do
-    for id, rec in pairs(items) do
-      if (rec.t or 0) > priceSince then
+  -- Inside a sliced run, walked from lists of the keys and giving frames back (Frank's /fl
+  -- perf, November 29: 79 ms in one frame answering a hello after a long time apart).
+  local sliced = ns.InSlices and ns.InSlices()
+  local function eachKey(t)
+    if not sliced then local k; return function() k = next(t, k); return k end end
+    local list, i = ns.KeysOf(t), 0
+    return function() i = i + 1; return list[i] end
+  end
+  for market in eachKey(ns.db.prices) do
+    local items = ns.db.prices[market] or {}
+    for id in eachKey(items) do
+      if ns.MaybeYield then ns.MaybeYield() end
+      local rec = items[id]
+      if type(rec) == "table" and (rec.t or 0) > priceSince then
         data.prices[market] = data.prices[market] or {}
         -- The price ladder only for materials and products of recipes, to keep it small.
         local copy = { m = rec.m, a = rec.a, q = rec.q, t = rec.t, src = rec.src, none = rec.none }
@@ -204,7 +254,11 @@ local function changes(since)
   end
   -- What vendors pay comes from the game on every client, so it isn't sent.
   for id, rec in pairs(ns.db.vendorBuy) do
-    if (rec.t or 0) > since then data.vendorBuy[id] = rec end
+    if (rec.t or 0) > since then
+      local copy = {}   -- (a copy: the payload is walked over several frames)
+      for k, v in pairs(rec) do copy[k] = v end
+      data.vendorBuy[id] = copy
+    end
   end
   return who, data, now
 end
@@ -212,11 +266,42 @@ end
 local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
 local function countPrices(p) local n = 0; for _, items in pairs(p or {}) do n = n + count(items) end; return n end
 
+-- One build at a time (Codex review of d616dce): a build can give frames back while it walks
+-- the prices, and a second one started meanwhile would move the cursor under it. Another
+-- request waits and runs once this one is queued (a full one stays full). A build that
+-- stopped with an error is given up after BUILD_STALE seconds. Each build has a number: one
+-- taken over (stale, or the link ended) stops when it next wakes, before it queues anything
+-- more or moves the cursor, and leaves the newer one's slot alone (Codex review of 7fadb63).
+local building, again, againFull
+local buildGen = 0
+local BUILD_STALE = 60
+local build
 function ns:SyncSend(full)
+  if not partner() or not partnerOnline then return end
+  if building and GetTime() - building < BUILD_STALE then
+    again, againFull = true, againFull or full or false
+    return
+  end
+  buildGen = buildGen + 1
+  local mine = buildGen
+  local function owner() return buildGen == mine end
+  building = GetTime()
+  build(full, #queue > 0, owner)
+  if not owner() then return end   -- (taken over: the newer build carries on)
+  building = nil
+  if again then
+    local f = againFull
+    again, againFull = false, false
+    C_Timer.After(0, function() ns:SyncSend(f) end)
+  end
+end
+
+-- queuedBefore: messages from an earlier build may still be waiting to go.
+build = function(full, queuedBefore, owner)
   local to = partner()
-  if not to or not partnerOnline then return end
   local st = state()
   local who, data, now = changes(full and 0 or (st.sentUpTo or 0))
+  if not owner() then return end   -- (gave frames back above and was taken over)
   local nWho = count(who.chars) + count(who.inventory)
   local nData = countPrices(data.prices) + count(data.vendorBuy) + count(data.vendorSell)
   -- The Dashboard and Ledger's books: everything the first time, then what's new.
@@ -250,9 +335,16 @@ function ns:SyncSend(full)
       end)
     end
   end
-  n = n + (nData > 0 and send(data, to) or 0)
-  -- If the partner goes offline before it all arrives, send it again next time.
-  st.previous, st.sentUpTo = st.sentUpTo, now
+  if nData > 0 then
+    local sent, dropped = send(data, to, nil, true, owner)   -- (copies: see changes)
+    if dropped then return end
+    n = n + sent
+  end
+  -- If the partner goes offline before it all arrives, send it again next time: back to
+  -- before the oldest build still waiting to go (with two waiting, the second build's start
+  -- would skip the first's prices: Codex review of d616dce).
+  if not queuedBefore then st.previous = st.sentUpTo end
+  st.sentUpTo = now
   ns:Debug(("Sync: sending %d characters, %d with bags, %d prices, %d vendor prices to %s in %d messages."):format(
     count(who.chars), count(who.inventory), countPrices(data.prices), count(data.vendorBuy) + count(data.vendorSell), to, n))
 end
@@ -298,6 +390,13 @@ local function lastDays()
   return d - CATCHUP_DAYS, d - 1
 end
 
+-- The finished hours of the last week, for the hour-by-hour catch-up (Frank, November 29:
+-- the day graph on one account had only the hours that account was online).
+local function lastHours()
+  local h = math.floor(time() / 3600)
+  return h - CATCHUP_HOURS, h - 1
+end
+
 local function catchUpNext(c)
   if catchUp ~= c then return end
   if not partnerOnline then catchUp = nil; return end
@@ -309,21 +408,37 @@ local function catchUpNext(c)
     ns:Debug("Sync: price history catch-up sent.")
     return
   end
-  local payload, items = { k = "hd", d = job.day, left = #c.days - c.i, m = {} }, 0
-  for _, market in ipairs(job.markets) do
-    local packed, n = ns:PackHistoryDay(market, job.day)
-    if n > 0 then payload.m[market], items = packed, items + n end
-  end
-  if items > 0 then
-    local msgs = send(payload, partner())
-    ns:Debug(("Sync: sending one day of price history, %d items in %d messages (%d days to go)."):format(items, msgs, payload.left))
-  end
-  C_Timer.After(CATCHUP_POLL, function() catchUpNext(c) end)
+  local function nextLater() C_Timer.After(CATCHUP_POLL, function() catchUpNext(c) end) end
+  -- Packed over several frames (Codex review of ec590a2: about 65 ms in one for a full hour).
+  ns.RunInSlices("Sync: packing price history to send", function()
+    local payload, items
+    if job.hour then
+      payload, items = { k = "hh", h = job.hour, left = #c.days - c.i, m = {} }, 0
+    else
+      payload, items = { k = "hd", d = job.day, left = #c.days - c.i, m = {} }, 0
+    end
+    for _, market in ipairs(job.markets) do
+      local packed, n
+      if job.hour then packed, n = ns:PackHistoryHour(market, job.hour)
+      else packed, n = ns:PackHistoryDay(market, job.day) end
+      if n > 0 then payload.m[market], items = packed, items + n end
+    end
+    return payload, items
+  end, function(payload, items)
+    if catchUp ~= c or not partnerOnline then return end   -- (stopped or replaced meanwhile)
+    if items > 0 then
+      local msgs = send(payload, partner())
+      ns:Debug(("Sync: sending one %s of price history, %d items in %d messages (%d to go)."):format(job.hour and "hour" or "day", items, msgs, payload.left))
+    end
+    nextLater()
+  end, nextLater)
 end
 
 -- theirs: the partner's counts from its hello, { [market] = { [day] = items } }.
 -- mine: this account's counts for the same days, if already worked out.
-local function startCatchUp(theirs, mine)
+-- theirsH, mineH: the same for hours (a partner from before November 29 sends none, and
+-- isn't sent hours: it wouldn't read them).
+local function startCatchUp(theirs, mine, theirsH, mineH)
   if type(theirs) ~= "table" then return end
   local from, to = lastDays()
   mine = mine or ns:HistoryDayCounts(from, to)
@@ -339,17 +454,46 @@ local function startCatchUp(theirs, mine)
       days[#days + 1] = { day = day, markets = markets }
     end
   end
+  -- Then the hours, newest first: the past day's graph fills in soonest.
+  if type(theirsH) == "table" then
+    local hFrom, hTo = lastHours()
+    mineH = mineH or ns:HistoryHourCounts(hFrom, hTo)
+    for hour = hTo, hFrom, -1 do
+      local markets = {}
+      for market, counts in pairs(mineH) do
+        local t = type(theirsH[market]) == "table" and theirsH[market] or {}
+        if (counts[hour] or 0) > (tonumber(t[hour]) or 0) then markets[#markets + 1] = market end
+      end
+      if #markets > 0 then
+        table.sort(markets)
+        days[#days + 1] = { hour = hour, markets = markets }
+      end
+    end
+  end
   catchUp = #days > 0 and { days = days, i = 0 } or nil
   if catchUp then
-    ns:Debug(("Sync: %s is missing price history for %d days; sending them in the background."):format(partner(), #days))
+    ns:Debug(("Sync: %s is missing price history for %d days or hours; sending them in the background."):format(partner(), #days))
     local c = catchUp
     C_Timer.After(CATCHUP_POLL, function() catchUpNext(c) end)
   end
 end
 
-local function hello(reply, counts)
-  local from, to = lastDays()
-  send({ k = "h", v = 1, books = 2, reply = reply or nil, from = ns.CharKey(), hc = counts or ns:HistoryDayCounts(from, to) }, partner())
+-- hc: items a day for the last two weeks; hhc: items an hour for the last week.
+-- Without the counts (at login, pairing, /fl sync now) they're worked out over several
+-- frames first: a week of hours for thousands of items is too much for one.
+local helloRun
+local function hello(reply, counts, hourCounts)
+  if not (counts and hourCounts) then
+    ns.StopSlices(helloRun)
+    helloRun = ns.RunInSlices("Sync: counting price history for the hello", function()
+      return counts or ns:HistoryDayCounts(lastDays()), hourCounts or ns:HistoryHourCounts(lastHours())
+    end, function(c, h)
+      helloRun = nil
+      if partner() then hello(reply, c, h) end
+    end)
+    return
+  end
+  send({ k = "h", v = 1, books = 2, reply = reply or nil, from = ns.CharKey(), hc = counts, hhc = hourCounts }, partner())
 end
 
 ---------------------------------------------------------------------------
@@ -375,31 +519,64 @@ local function handle(payload, sender)
     -- frame, Frank's fifteenth /fl perf, November 21.)
     if ns.SlicePart then ns.SlicePart("a hello: counting days of price history") end
     local mine = ns:HistoryDayCounts(lastDays())
+    if ns.SlicePart then ns.SlicePart("a hello: counting hours of price history") end
+    local mineH = ns:HistoryHourCounts(lastHours())
     if ns.SlicePart then ns.SlicePart("a hello") end
-    if not payload.reply then hello(true, mine) end
+    if not payload.reply then hello(true, mine, mineH) end
+    if ns.SlicePart then ns.SlicePart("a hello: sending what changed") end
     if first then
       ns:Print(("Sync: connected to %s."):format(partner()))
       if ns.RefreshSettings then ns:RefreshSettings() end
     end
     ns:SyncSend(false)
     -- (a version from before November 8 sends no counts, and wouldn't read the days)
-    if payload.hc then startCatchUp(payload.hc, mine) end
-  elseif payload.k == "hd" then
+    if payload.hc then startCatchUp(payload.hc, mine, payload.hhc, mineH) end
+  elseif payload.k == "hd" or payload.k == "hh" then
     partnerOnline = true
-    if ns.SlicePart then ns.SlicePart("a day of price history") end   -- (in /fl perf)
+    local hour = payload.k == "hh"
+    if ns.SlicePart then ns.SlicePart(hour and "an hour of price history" or "a day of price history") end   -- (in /fl perf)
+    historyGot = historyGot or { days = 0, hours = 0, items = 0 }
     local n = 0
-    for market, packed in pairs(type(payload.m) == "table" and payload.m or {}) do
-      n = n + ns:MergeHistoryDay(market, payload.d, packed)
-    end
-    ns:Debug(("Sync: received one day of price history from %s, %d items changed."):format(sender, n))
-    historyGot = historyGot or { days = 0, items = 0 }
-    if n > 0 then historyGot.days, historyGot.items = historyGot.days + 1, historyGot.items + n end
-    if n > 0 and not ns.InvalidateItem and ns.InvalidateValues then ns:InvalidateValues() end   -- (else each item, History.lua)
-    if payload.left == 0 then
-      if historyGot.days > 0 then
-        ns:Print(("Sync: filled in %d %s of price history from %s."):format(historyGot.days, historyGot.days == 1 and "day" or "days", partner()))
-        ns:RefreshUI()
+    if hour then
+      -- Hours are kept until a day's worth (or the last) has come, then merged in one go:
+      -- one at a time rebuilt each item's hours every message (Frank's /fl perf, November
+      -- 29: 100 MB of leftovers for 120 hours). Any not merged come again at the next hello.
+      hourBuf = hourBuf or { n = 0, m = {} }
+      hourBuf.n = hourBuf.n + 1
+      for market, packed in pairs(type(payload.m) == "table" and payload.m or {}) do
+        if type(market) == "string" then
+          hourBuf.m[market] = hourBuf.m[market] or {}
+          hourBuf.m[market][tonumber(payload.h) or -1] = packed
+        end
       end
+      if payload.left == 0 or hourBuf.n >= HOUR_BATCH then
+        local buf, changedHours = hourBuf, {}
+        hourBuf = nil
+        for market, hours in pairs(buf.m) do
+          local items, changed = ns:MergeHistoryHours(market, hours)
+          n = n + items
+          for h in pairs(changed) do changedHours[h] = true end
+        end
+        for _ in pairs(changedHours) do historyGot.hours = (historyGot.hours or 0) + 1 end
+      end
+    else
+      for market, packed in pairs(type(payload.m) == "table" and payload.m or {}) do
+        n = n + ns:MergeHistoryDay(market, payload.d, packed)
+      end
+      if n > 0 then historyGot.days = historyGot.days + 1 end
+    end
+    ns:Debug(("Sync: received one %s of price history from %s, %d items changed."):format(hour and "hour" or "day", sender, n))
+    historyGot.items = historyGot.items + n
+    if n > 0 and not hour and not ns.InvalidateItem and ns.InvalidateValues then ns:InvalidateValues() end   -- (else each item, History.lua)
+    if payload.left == 0 then
+      local days, hours = historyGot.days, historyGot.hours or 0
+      if days > 0 then
+        ns:Print(("Sync: filled in %d %s of price history from %s."):format(days, days == 1 and "day" or "days", partner()))
+      end
+      if hours > 0 then
+        ns:Print((hours == 1 and "Sync: filled in %d hour of hour-by-hour prices from %s." or "Sync: filled in %d hours of hour-by-hour prices from %s."):format(hours, partner()))
+      end
+      if days + hours > 0 then ns:RefreshUI() end
       historyGot = nil
     end
   elseif payload.k == "d" then
@@ -555,7 +732,9 @@ local function endLink()
   s.syncMoney, s.syncBags = false, false
   queue, sending, booksSent, booksChanged, partnerBooks, partnerOnline = {}, false, nil, true, false, false
   front = 0   -- (Codex review of 9b4bc1d: a new link inherited the old queue's urgent count)
-  askedFor, catchUp, historyGot = nil, nil, nil
+  askedFor, catchUp, historyGot, hourBuf = nil, nil, nil, nil
+  building, again, againFull = nil, false, false
+  buildGen = buildGen + 1   -- (a build still running for the old link stops)
   stopIncoming()
   return shared
 end

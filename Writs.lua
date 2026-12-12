@@ -8,18 +8,22 @@ local T = ns.Theme
 -- and chests (tradable, sold on the auction house) and opens into one order,
 -- "Craftsman's Writ: <item>": deliver that item to a customer somewhere in the world for
 -- Azeroth Commerce Authority (Alliance) or Durotar Supply and Logistics (Horde)
--- reputation and a coin pouch, each order once a day; no profession needed.
+-- reputation and a coin pouch; no profession needed. Since Blizzard's hotfix of December 8
+-- each order can be done once per character (it was once a day), for more reputation and
+-- money, and Expert and Artisan orders need level 20 and 35.
 --
 -- The list below is from fan guides read November 16 (conquestcapped.com,
 -- foreverchanges.pro, loreforeverwow.com, theforeverera.com; names checked against the
 -- game's item names): 150 orders, Alchemy, Blacksmithing, Engineering, Leatherworking
--- and Tailoring. Reputation (75, 125, 200) is the guides' number until an order's turn-in
--- shows it (learned below); customers marked nil aren't known yet. The coin pouch isn't counted.
+-- and Tailoring. Reputation (175, 225, 300) is from Blizzard's notes (and the game's quest
+-- data, all 150) until an order's turn-in shows it (learned below: a character can get more);
+-- pouch is the most a coin pouch pays. Customers marked nil aren't known yet. The coin pouch
+-- isn't counted.
 ---------------------------------------------------------------------------
 local TIERS = {
-  J = { key = "J", label = "Journeyman", rep = 75, sealed = 262888 },
-  E = { key = "E", label = "Expert", rep = 125, sealed = 262889 },
-  A = { key = "A", label = "Artisan", rep = 200, sealed = 262890 },
+  J = { key = "J", label = "Journeyman", rep = 175, pouch = 10000, sealed = 262888 },
+  E = { key = "E", label = "Expert", rep = 225, pouch = 25000, level = 20, sealed = 262889 },
+  A = { key = "A", label = "Artisan", rep = 300, pouch = 60000, level = 35, sealed = 262890 },
 }
 ns.WRIT_TIERS = TIERS
 
@@ -343,6 +347,7 @@ local function refreshCosts(list, done)
     if done then done() end
   end, function() costRun = nil end)
 end
+function ns.ForgetWritCosts() wipe(costs); costsAt = -math.huge; costsGen = costsGen + 1 end
 ns._writsTest = { refreshCosts = refreshCosts, knownCost = knownCost,
   forget = function() wipe(costs); costsAt = -math.huge; costsGen = costsGen + 1 end }   -- (tests)
 
@@ -410,6 +415,38 @@ ns.COIN_POUCHES = POUCHES
 local function num(v)
   if type(v) == "number" and not (issecretvalue and issecretvalue(v)) then return v end
 end
+
+-- Whether this character has done the order (each can be done once; Blizzard, December 8:
+-- hard to see at a glance in the game). nil when the game can't say.
+function ns.WritDone(e)
+  local flagged = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+  if not (flagged and e and e.quest) then return end
+  local ok, done = pcall(flagged, e.quest)
+  if not ok or (issecretvalue and issecretvalue(done)) then return end
+  return done == true
+end
+-- How many orders this character has done, of how many: all of them, or a tier's.
+function ns.WritsDone(tier)
+  local done, all = 0, 0
+  for _, e in ipairs(WRITS) do
+    if not tier or e.tier == tier then
+      all = all + 1
+      if ns.WritDone(e) then done = done + 1 end
+    end
+  end
+  return done, all
+end
+function ns.WritsDoneReport()
+  local unknown = 0
+  for _, e in ipairs(WRITS) do if ns.WritDone(e) == nil then unknown = unknown + 1 end end
+  local done, all = ns.WritsDone()
+  return ("%d of %d, %d the game can't say"):format(done, all, unknown)
+end
+-- The reputation learned from a turn-in, unless it's from before the hotfix raised them.
+local function learnedRep(e, s)
+  local t = TIERS[e.tier]
+  return s and s.rep and s.rep >= (t and t.rep or 0) and s.rep or nil
+end
 local zonesChanged
 -- The learned facts onto the order. Returns true if what it costs changed (the amount).
 local function applySeen(e)
@@ -419,7 +456,7 @@ local function applySeen(e)
   if s.qty then e.qty = s.qty end
   if s.who then e.who = s.who end
   if s.zone and s.zone ~= e.zone then e.zone = s.zone; zonesChanged = true end
-  if s.rep then e.rep = s.rep end
+  if learnedRep(e, s) then e.rep = s.rep end
   e.seen = true
   return changed
 end
@@ -681,6 +718,8 @@ local function plan(need)
   end, { ownedFree = true })
 end
 
+-- writOrders[item] = the character it's for (its done orders come off at the next plan), or
+-- true for an order already done when it was added (for someone else), which stays.
 function ns:WritsToShoppingList(add)
   local list
   for i, l in ipairs(ns:ShoppingLists()) do
@@ -691,7 +730,15 @@ function ns:WritsToShoppingList(add)
     list.writOrders = {}
   end
   list.temp, list.tempT = LIST_NAME, time()
-  for _, e in ipairs(add) do list.writOrders[e.item] = true end
+  for item, who in pairs(list.writOrders) do
+    if who == ns.CharKey() and ns.WritDone(byItem[item]) then list.writOrders[item] = nil end
+  end
+  local already = 0
+  for _, e in ipairs(add) do
+    local done = ns.WritDone(e)
+    if done then already = already + 1 end
+    list.writOrders[e.item] = done or ns.CharKey()
+  end
   local need = {}
   for item in pairs(list.writOrders) do
     local e = byItem[item]
@@ -737,7 +784,15 @@ function ns:WritsToShoppingList(add)
     LIST_NAME, added, added == 1 and "item" or "items", orders, orders == 1 and "order" or "orders",
     writs > 0 and (" Also %d %s you don't have yet, up to the usual price."):format(writs, writs == 1 and "writ" or "writs") or "",
     ready > 0 and (" You already have the item for %d."):format(ready) or ""))
+  if already > 0 then ns:Print("This character has already done that order, and each can be done only once: buy for it only if it's for another character.") end
   return list
+end
+
+-- On a writ's tooltip without Shift too: an order this character can't do again.
+function ns:WritDoneLine(id)
+  if ns.WritDone((ns:WritFor(id))) then
+    return "Already done on this character, and each order can be done only once: sell the writ, or send it to another character."
+  end
 end
 
 -- Tooltip lines on a writ (the crate setting covers both).
@@ -760,7 +815,9 @@ function ns:WritTooltipLines(id)
     local line = ("Opens into one %s order (%d reputation)"):format(tier.label, tier.rep)
     local a = ns.WritTierAverage(tier.key)
     if a and a.avg then line = line .. (", which costs about %s to fill on average"):format(ns.Money(math.floor(a.avg + 0.5))) end
-    return { line }
+    local done, all = ns.WritsDone(tier.key)
+    if done == 0 then return { line } end
+    return { line, ("This character has done %d of the %d %s orders (each only once)"):format(done, all, tier.label) }
   end
 end
 
@@ -790,6 +847,7 @@ local function S()
   w.tier = w.tier or "all"
   w.prof = w.prof or "all"
   w.zone = w.zone or "all"
+  if w.hideDone == nil then w.hideDone = true end
   w.sort = w.sort or { key = "perRep" }
   if w.sort.key == "tier" then w.sort.key = "rep" end   -- (the Tier column went, November 19)
   return w
@@ -825,7 +883,7 @@ function ns:BuildWrits(parent)
   f.info:SetPoint("TOPLEFT", f.tier, "BOTTOMLEFT", 0, -6)
   f.info:SetPoint("RIGHT", f, "RIGHT", -2, 0)
   f.info:SetJustifyH("LEFT")
-  f.info:SetText("Orders to deliver for reputation and a coin pouch, each once a day. Cheapest: buy or make the item at your last scan's prices. Per rep: that per point of reputation (the pouch's money varies, so it isn't counted). Taking or handing in an order checks its amount, customer and reputation. Click an order to search for its item, right-click for the writ itself.")
+  f.info:SetText("Orders to deliver for reputation and a coin pouch, each once per character. Cheapest: buy or make the item at your last scan's prices. Per rep: that per point of reputation (the pouch's money varies, so it isn't counted). Taking or handing in an order checks its amount, customer and reputation. Click an order to search for its item, right-click for the writ itself.")
   f.header = CreateFrame("Frame", nil, f)
   f.header:SetPoint("TOP", f.info, "BOTTOM", 0, -6)
   f.header:SetPoint("LEFT", f, "LEFT", 0, 0)
@@ -840,13 +898,30 @@ function ns:BuildWrits(parent)
   f.summary = T:Text(f, 12)
   f.summary:SetPoint("BOTTOMLEFT", 4, 4)
   f.addMine = T:Button(f, "Add yours to a shopping list", 190, function()
-    local add = {}
-    for e in pairs(ns:YourWrits()) do add[#add + 1] = e end
-    if #add == 0 then ns:Print("No Craftsman's Writs in your bags or bank (open sealed ones first).") return end
+    local add, done = {}, 0
+    for e in pairs(ns:YourWrits()) do
+      if ns.WritDone(e) then done = done + 1 else add[#add + 1] = e end
+    end
+    if done > 0 then ns:Print(("%d of your writs left out: this character has already done them (each only once)."):format(done)) end
+    if #add == 0 then
+      if done == 0 then ns:Print("No Craftsman's Writs in your bags or bank (open sealed ones first).") end
+      return
+    end
     ns:WritsToShoppingList(add)
   end, 20)
   f.addMine:SetPoint("BOTTOMRIGHT", 0, 2)
-  f.summary:SetPoint("RIGHT", f.addMine, "LEFT", -8, 0)
+  -- Orders this character has done (each only once since December 8).
+  f.hideDone = T:Check(f, function(self) S().hideDone = self:GetChecked() and true or false; ns:RefreshWrits() end)
+  f.hideDone.label:SetText(ns.LocalizeText("Hide done"))
+  f.hideDone:SetPoint("RIGHT", f.addMine, "LEFT", -78, 0)
+  f.hideDone:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    ns:TooltipAddLine("Hide done", 1, 1, 1)
+    ns:TooltipAddLine("Leaves out the orders this character has already done: each can be done only once. A done order whose writ you still have stays, marked done.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  f.hideDone:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  f.summary:SetPoint("RIGHT", f.hideDone, "LEFT", -8, 0)
   f.summary:SetJustifyH("LEFT")
   f.summary:SetWordWrap(false)
   return f
@@ -871,15 +946,17 @@ local function rowTooltip(self)
   GameTooltip:SetItemByID(e.item)
   ns:TooltipAddLine(" ")
   local t = TIERS[e.tier]
-  ns:TooltipAddDoubleLine("Writ", ("%s, %d reputation"):format(t.label, ns.WritRep(e)), 0.7, 0.7, 0.7, 1, 1, 1)
+  if ns.WritDone(e) then ns:TooltipAddLine("Already done on this character (each order only once)", 0.93, 0.52, 0.59) end
+  ns:TooltipAddDoubleLine("Writ", t.level and ("%s, %d reputation, level %d"):format(t.label, ns.WritRep(e), t.level)
+    or ("%s, %d reputation"):format(t.label, ns.WritRep(e)), 0.7, 0.7, 0.7, 1, 1, 1)
   ns:TooltipAddDoubleLine("Deliver to", e.who and (e.who .. (e.zone and (", " .. e.zone) or "")) or (e.zone and ("not known yet (players say " .. e.zone:gsub("%?$", "") .. ")") or "not known yet"),
     0.7, 0.7, 0.7, 1, 1, 1)
   ns:TooltipAddDoubleLine("To make it", ("%s, skill %d"):format(e.prof, e.skill or 0), 0.7, 0.7, 0.7, 1, 1, 1)
-  ns:TooltipAddDoubleLine("Coin pouch", ns:PouchText(e.tier) or "varies, not counted", 0.7, 0.7, 0.7, 1, 1, 1)
+  ns:TooltipAddDoubleLine("Coin pouch", ns:PouchText(e.tier) or ("up to %s, not counted"):format(ns.Money(t.pouch)), 0.7, 0.7, 0.7, 1, 1, 1)
   local s, got = e.quest and ns.db.writSeen and ns.db.writSeen[e.quest], {}
   if s and s.qty then got[#got + 1] = "amount" end
   if s and s.who then got[#got + 1] = "customer" end
-  if s and s.rep then got[#got + 1] = "reputation" end
+  if learnedRep(e, s) then got[#got + 1] = "reputation" end
   ns:TooltipAddLine(#got > 0 and ("Checked in game: " .. table.concat(got, ", ") .. ".") or "From player guides until you take or hand in this order.", 0.6, 0.6, 0.6, true)
   if c and ns.GoldPlanLines then
     ns:TooltipAddLine(" ")
@@ -954,6 +1031,7 @@ function ns:RefreshWrits()
   f.prof:SetValue(s.prof)
   if zonesChanged then zonesChanged = nil; f.zone:SetOptions(f.zoneOptions()) end   -- (a zone learned in game)
   f.zone:SetValue(s.zone)
+  f.hideDone:SetChecked(s.hideDone)
   local width = f:GetWidth() - 12
   local lay = layout(width)
   local sort = s.sort
@@ -984,18 +1062,23 @@ function ns:RefreshWrits()
   -- Costs out of date or not known yet are worked out over the next frames, then drawn.
   -- (Visible, not shown: leaving the Writs view hides its parent, not this frame; Codex review.)
   refreshCosts(WRITS, function() if f and f:IsVisible() then ns:RefreshWrits() end end)
-  local list, priced = {}, 0
+  local list, priced, allDone, hidden = {}, 0, 0, 0
   local yours, sealed = ns:YourWrits()
   for _, e in ipairs(WRITS) do
-    if (s.tier == "all" or e.tier == s.tier or (s.tier == "mine" and yours[e])) and (s.prof == "all" or e.prof == s.prof)
-      and (s.zone == "all" or (s.zone == "?" and not zoneOf(e)) or zoneOf(e) == s.zone) then
+    local done = ns.WritDone(e) or false
+    if done then allDone = allDone + 1 end
+    local fits = (s.tier == "all" or e.tier == s.tier or (s.tier == "mine" and yours[e])) and (s.prof == "all" or e.prof == s.prof)
+      and (s.zone == "all" or (s.zone == "?" and not zoneOf(e)) or zoneOf(e) == s.zone)
+    if fits and done and s.hideDone and not yours[e] then
+      hidden = hidden + 1
+    elseif fits then
       local c = knownCost(e)   -- (nil until worked out: refreshCosts, above)
       if c then priced = priced + 1 end
       local writPrice = e.writ and ns:GetPrice(e.writ)
       list[#list + 1] = { e = e, c = c, name = (itemName(e.item) or ns.ItemName(e.item)),
         -- (nil, not false, where there is no price: the sort compares numbers; Codex review.)
         cost = c and c.total or nil, perRep = c and ns.WritPerRep(c.total, e.tier, e.rep) or nil, writ = writPrice or nil,
-        have = yours[e] ~= nil, ready = bagHas(e.item) >= e.qty }
+        have = yours[e] ~= nil, done = done, ready = bagHas(e.item) >= e.qty }
     end
   end
   local tierRank = { J = 1, E = 2, A = 3 }
@@ -1009,6 +1092,7 @@ function ns:RefreshWrits()
   end
   table.sort(list, function(a, b)
     if a.have ~= b.have then return a.have end   -- writs in your bags first
+    if a.done ~= b.done then return b.done end   -- what you can't do again last
     local va, vb = value(a, sort.key), value(b, sort.key)
     if va == vb or va == nil or vb == nil then
       if va == nil and vb ~= nil then return false end
@@ -1032,7 +1116,7 @@ function ns:RefreshWrits()
     r.icon:SetPoint("LEFT", r, "LEFT", lay.name.x, 0)
     local e = x.e
     local values = {
-      name = (e.qty > 1 and (e.qty .. " x ") or "") .. x.name .. (x.have and (T:AccentCode() .. "  yours|r") or ""),
+      name = (e.qty > 1 and (e.qty .. " x ") or "") .. x.name .. (x.have and (T:AccentCode() .. "  yours|r") or "") .. (x.done and dim("  done") or ""),
       prof = e.prof,
       rep = tostring(ns.WritRep(e)),
       where = e.who or dim(e.zone and "not confirmed" or "not known yet"),
@@ -1059,9 +1143,11 @@ function ns:RefreshWrits()
   for _, k in ipairs({ "J", "E", "A" }) do
     if sealed[k] then opened[#opened + 1] = ("%d Sealed %s's Writ"):format(sealed[k], TIERS[k].label) end
   end
-  f.summary:SetText(("%d orders, %d with a price.   %s"):format(#list, priced,
+  f.summary:SetText(("%d orders, %d with a price, %d of %d done.   %s"):format(#list, priced, allDone, #WRITS,
     #opened > 0 and (T:AccentCode() .. "Still sealed in your bags: " .. table.concat(opened, ", ") .. ": open them to see their orders.|r") or dim((costRun and not costRun.stopped) and "Working out the costs..." or priced < #list and "Orders without a price: nothing listed at your last full scan, and no materials priced." or "Hover an order for the cheapest way to get it.")))
-  if s.tier == "mine" and #list == 0 and #opened == 0 then
+  if #list == 0 and hidden > 0 and #opened == 0 then
+    f.summary:SetText(dim("This character has done all of these orders (each only once). Untick Hide done to see them."))
+  elseif s.tier == "mine" and #list == 0 and #opened == 0 then
     f.summary:SetText(dim("No Craftsman's Writs in your bags or bank. They drop from mobs and chests, or buy one on the auction house."))
   end
   -- AHledger's terms: its credit where its prices went into the costs shown (Codex review, November 17).
@@ -1069,5 +1155,10 @@ function ns:RefreshWrits()
 end
 
 ns.RefreshWrits = ns.Timed("Writs tab", ns.RefreshWrits)
+
+-- An order handed in: the view shows it done (the game marks it a moment later).
+ns:On("QUEST_TURNED_IN", function(quest)
+  if f and f:IsVisible() and byQuest[num(quest) or 0] then C_Timer.After(1, function() ns:RefreshWrits() end) end
+end)
 
 ns._writsTest.frame = function() return f end   -- (tests)

@@ -20,7 +20,7 @@ read_globals = {
   -- Frames, UI enums, localized strings and constants supplied by Blizzard.
   "AuctionFrame", "AuctionHouseFrame", "AuctionHouseFrameDisplayMode", "LibStub",
   "PanelTemplates_DeselectTab", "PanelTemplates_SelectTab", "PanelTemplates_TabResize", "ChatEdit_InsertLink",
-  "UpdateUIPanelPositions",
+  "UpdateUIPanelPositions", "ScrollUtil",
   "ButtonFrameTemplate_HidePortrait", "ButtonFrameTemplate_ShowPortrait",
   "WOW_PROJECT_ID", "WOW_PROJECT_MAINLINE",
   "GameTooltip", "ItemRefTooltip", "Minimap", "ProfessionsFrame", "RaidWarningFrame",
@@ -34,11 +34,11 @@ read_globals = {
   "CANCEL", "NO", "OKAY", "SAVE", "YES",
 
   -- Common engine helpers, events, names, money, sound and cursor/UI functions.
-  "Ambiguate", "ChatFrame_AddMessageEventFilter", "ChatFrame_SendTell", "ClearCursor",
-  "ClearOverrideBindings", "CreateFrame", "date", "debugprofilestop", "debugstack", "geterrorhandler",
+  "Ambiguate", "ChatFrame_AddMessageEventFilter", "ChatFrame_RemoveMessageEventFilter", "ChatFrame_SendTell", "ClearCursor",
+  "ClearOverrideBindings", "CreateFrame", "EnumerateFrames", "date", "debugprofilestop", "debugstack", "geterrorhandler",
   "GetCoinTextureString", "GetCurrentKeyBoardFocus", "GetCursorInfo", "GetCursorPosition",
   "GetCVar", "GetLocale", "GetFileIDFromPath", "GetMoney", "GetMouseFoci", "GetMouseFocus",
-  "GetNormalizedRealmName", "GetRealmID", "GetRealmName", "GetRealZoneText",
+  "GetCurrentRegion", "GetCurrentRegionName", "GetNormalizedRealmName", "GetRealmID", "GetRealmName", "GetRealZoneText",
   "GetMinimapZoneText", "GetScreenWidth", "GetSubZoneText", "GetTime", "GetUnitName",
   "GetZoneText", "HandleModifiedItemClick", "HideUIPanel", "hooksecurefunc", "InCombatLockdown",
   "InviteUnit", "IsAltKeyDown", "IsControlKeyDown", "ITEM_QUALITY_COLORS", "BreakUpLargeNumbers", "IsInGroup", "IsInGuild", "IsInInstance", "IsInRaid",

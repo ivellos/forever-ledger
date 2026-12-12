@@ -24,9 +24,10 @@
 ## Everything it does
 
 ### Finding gold
-- **Tooltips:** what an item is worth to you (you choose which ways count) and the best few ways to use it, the auction price, how fast it sells, what it disenchants into, how many crafts and quests use it (Shift lists them; "keep it" if you will), and Darkmoon Faire turn-ins. Hold Ctrl for its price history. One line with Shift for more, if you prefer.
+- **Tooltips:** short and clear: the auction price and usual price (each and for the whole stack), what an item is worth to you (you choose which ways count), the profit if one of your characters can craft it, and on recipes who knows it, who can learn it and when it pays for itself. Hold Shift for the details: other ways to use it, how fast it sells, what it disenchants into, price history, and the crafts and quests that use it ("keep it" if you will). Darkmoon Faire turn-ins too.
 - **Gold making:** every way to make gold in one tab: crafts that sell to a vendor or on the auction house, conversions, vendor flips, deals, disenchanting and Booty Bay, with what each costs and brings, the profit and how many times you could do it. Save your filters as quick buttons. Click a craft to see the cheapest way to get its materials, and add them to a shopping list.
 - **Deals:** listings well below their usual price, with the usual price, how many days of scans it's based on, the next listing up and the resale profit, rated Good, Fair or Thin. A Booty Bay view compares the neutral auction house with yours, each after its own cut.
+- **Starting prices included:** a usual price for every item on each Forever auction house, from Blizzard's own auction data over the two weeks before each version, so tooltips, values and Deals work from your first scan. Your own scans take over as they build up; Settings turns them off.
 - **Scan once:** one reading of the whole auction house, then everything in the groups you tick with its cheapest and usual price, best deals first.
 - **Vendor flips:** things on the auction house for less than a vendor pays. Live watch keeps scanning while the auction house is open, reading every item's cheapest price about every 20 seconds between full scans, and chimes when one turns up. Pause holds it (and the Buy queue's own lookups) while you search yourself.
 - **Watched items:** items you always want checked, each with the most you'd pay (or only under what a vendor pays). Live watch looks for them every time it reads the auction house, and they go first in the Buy queue.
@@ -39,7 +40,7 @@
 ### Buying
 - **Buy queue:** flips, watched items and shopping list items on Forever Ledger's own Buy tab in the auction house window, best profit you can afford first (or the best return on what you spend, with Profit %); click Buy or scroll over it to buy the next one (or, for flips, scroll anywhere on screen), a stack of materials in one tick.
 - **Spend at most:** cap what the queue spends each auction house visit, or always keep some gold back for repairs.
-- **Shopping lists:** Search all checks the whole list at once (even one version, "of the Monkey"); Have shows what you own across your characters; tick to buy (type any in Want to keep buying whatever is under your price) from it with how many you want and the most you'll pay; craft or buy, whichever is cheaper. Add a shuffle's materials in one click; each price limit says where it came from. Share a list as text.
+- **Shopping lists:** Search all checks the whole list at once (even one version, "of the Monkey"); Have shows what you own across your characters; tick to buy (type any in Want to keep buying whatever is under your price) from it with how many you want and the most you'll pay; craft or buy, whichever is cheaper. Add a shuffle's materials in one click; each price limit says where it came from. Buy as a set, so a craft's materials are bought only when all are at your price. Share a list as text.
 ### Selling
 - **Post tab:** everything in your bags, grouped, with a price ready for each from the listings right now and its group's post rule (match the cheapest, or always undercut by an amount you choose; never below a floor). Post, Skip, or scroll to post the next one.
 - **Groups and rules:** built-in groups that sort themselves by item type (cloth, herbs, gear by level...) and your own, each with rules for posting, buying, vendoring and crafting.
@@ -48,9 +49,10 @@
 - **Sell protection:** a warning, and Post grayed out, before you list something for less than a vendor pays.
 
 ### Crafting and professions
+- **In the profession window:** each recipe's profit per craft in the game's own list, and a panel beside it: what it sells for on the auction house, to a vendor or by disenchanting, its materials bought or made (whichever is cheaper), what a skill point costs, the most profitable recipes, learned or not, and Add materials to a shopping list.
 - **Professions:** every recipe of your professions, even ones you haven't seen yet, who knows it, where to get it, the skill needed and profit per craft; filter by where it's from or what you can learn now, and sort by any column. Trainers, Crates and Writs are tabs beside them.
 - **Waylaid Crates:** the cheapest way to fill each crate at today's prices, and gold per Merchant's Favor.
-- **Craftsman's Writs:** every writ order, the cheapest way to get what it asks for (bought or made), and what each point of reputation costs; put what you need on a shopping list in one click.
+- **Craftsman's Writs:** every writ order, the cheapest way to get what it asks for (bought or made), what each point of reputation costs, and which ones this character has already done; put what you need on a shopping list in one click.
 - **Quick disenchant:** Ctrl+Alt-click gear in your bags to disenchant it, or tick items in the Disenchant window and click once per item.
 - **Customer finder and ads:** spots people in chat asking for what your character can do (enchanting, crafted items, Mage water and portals, Warlock summons, lockpicking), with Whisper and Invite buttons, one-click ads for Trade, and a Silence button.
 

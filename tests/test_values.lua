@@ -238,6 +238,12 @@ T.test("Disenchanting: a spike in a material's price doesn't raise what a disenc
   ns.db.history[key][LESSER_MAGIC] = table.concat(days, "|")
   ns:InvalidateValues(true)
   near((ns:GetValue(60016)), 1.20 * 950 + 0.30 * 1900, "the essence at its usual 20s, after the cut")
+  -- Settings, Prices: Disenchant and craft results at their usual price, off: today's price.
+  ns.db.settings.chainUsualCap = false
+  ns:InvalidateValues(true)
+  local off = ns:GetValue(60016)
+  ns.db.settings.chainUsualCap = true
+  near(off, 1.20 * 950 + 0.30 * 8550, "setting off: today's 90s counts")
   price(LESSER_MAGIC, 1000)   -- and a drop counts at once
   ns:InvalidateValues(true)
   near((ns:GetValue(60016)), 1.20 * 950 + 0.30 * 950, "today's 10s")

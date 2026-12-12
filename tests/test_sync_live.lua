@@ -208,14 +208,65 @@ T.test("A message that stops arriving is forgotten", function()
   T.eq(ns.db.prices.Nowhere, nil)
 end)
 
-T.test("The sync chat filter doesn't look at hidden system text", function()
+-- Runs the timers one at a time; returns the chat filter if one was in place meanwhile.
+local function filterWhileSending()
+  local seen = S.chatFilters[1]
+  local n = 0
+  while #S.timers > 0 and n < 100000 do
+    table.remove(S.timers, 1)()
+    n = n + 1
+    seen = seen or S.chatFilters[1]
+  end
+  return seen
+end
+
+T.test("The sync chat filter is there only just after a whisper, and skips hidden text", function()
+  setup(false)
+  local filter = filterWhileSending()
+  T.ok(filter, "a filter while sending")
+  T.eq(#S.chatFilters, 0, "gone once the sending is over (Frank's BugSack, November 29)")
   local asked
   issecretvalue = function(v) asked = v; return true end
-  local filter = S.chatFilters[1]
-  T.ok(filter, "a filter")
   T.eq(filter(nil, nil, "hidden"), false)
   issecretvalue = nil
   T.eq(asked, "hidden")
+  sent = {}
+  ns:SyncCommand("unpair")
+end)
+
+-- Codex review of 08249c8: a fight or an instance starting while it's on takes it off.
+T.test("The sync chat filter comes off when a fight or an instance starts", function()
+  local function armed()
+    setup(false)
+    local n = 0
+    while #S.chatFilters == 0 and #S.timers > 0 and n < 100000 do
+      table.remove(S.timers, 1)(); n = n + 1
+    end
+    return #S.chatFilters > 0
+  end
+  T.ok(armed(), "on after a whisper")
+  T.fire("PLAYER_REGEN_DISABLED")
+  T.eq(#S.chatFilters, 0, "off when a fight starts")
+  T.runTimers()
+  T.ok(armed(), "on again after the next whisper")
+  local was = IsInInstance
+  IsInInstance = function() return true end
+  T.fire("PLAYER_ENTERING_WORLD", false, false)
+  T.eq(#S.chatFilters, 0, "off on entering an instance")
+  IsInInstance = was
+  T.runTimers()
+  sent = {}
+  ns:SyncCommand("unpair")
+end)
+
+T.test("No sync chat filter in an instance", function()
+  local was = IsInInstance
+  IsInInstance = function() return true end
+  setup(false)
+  T.eq(filterWhileSending(), nil)
+  IsInInstance = was
+  sent = {}
+  ns:SyncCommand("unpair")
 end)
 
 T.test("Linking needs a whole name that isn't this character, and unlinking clears it", function()
@@ -415,6 +466,69 @@ T.test("Price history: only the days the partner is missing go, one at a time", 
   ns:SyncCommand("unpair")
 end)
 
+T.test("Hour by hour: only the hours the partner is missing go, newest first", function()
+  ns:SyncCommand("unpair")
+  setup(false)
+  read()
+  ns.db.history, ns.db.historyQty, ns.db.historyHourly = {}, {}, {}
+  local key = ns.MarketKey()
+  local h = math.floor(S.now / 3600)
+  local function pastHour(ago, id, m, a, q)
+    local now = S.now
+    S.now = now - ago * 3600
+    ns:RecordPriceHistory(id, m, a, q)
+    S.now = now
+  end
+  pastHour(3, 72101, 100, 150, 7)
+  pastHour(2, 72101, 90, 90, 5)
+  pastHour(1, 72102, 2000, 4500, 46)
+  pastHour(0, 72102, 1900, 1900, 40)   -- (the hour still going: not sent)
+  -- The partner has more for the last finished hour than this account.
+  deliver({ k = "h", v = 1, books = 2, reply = true, hc = {}, hhc = { [key] = { [h - 1] = 100000 } } })
+  local hours = {}
+  for _, m in ipairs(read()) do if m.k == "hh" then hours[#hours + 1] = m end end
+  T.eq(#hours, 2, "only the hours it lacks")
+  T.eq(hours[1] and hours[1].h, h - 2, "newest first")
+  T.eq(hours[1] and hours[1].m[key], ns.Base36(72101) .. ".2i..5")
+  T.eq(hours[2] and hours[2].h, h - 3)
+  T.eq(hours[2] and hours[2].m[key], ns.Base36(72101) .. ".2s.46.7")
+  T.eq(hours[2] and hours[2].left, 0, "the last one")
+  -- A hello with days but no hours (from before November 29): no hours go.
+  deliver({ k = "h", v = 1, books = 2, reply = true, hc = {} })
+  for _, m in ipairs(read()) do T.ok(m.k ~= "hh", "no hours to an older version") end
+  ns:SyncCommand("unpair")
+end)
+
+T.test("Hour by hour: hours from the partner are merged in order, then reported once", function()
+  ns:SyncCommand("unpair")
+  setup(false)
+  read()
+  ns.db.historyHourly = {}
+  local key = ns.MarketKey()
+  local h = math.floor(S.now / 3600)
+  ns.db.historyHourly[key] = { [72301] = ("%d:120:130:4|%d:200:210:2"):format(h - 5, h - 2) }
+  local printed = {}
+  local realPrint = ns.Print
+  ns.Print = function(_, msg) printed[#printed + 1] = msg end
+  local ok, err = pcall(function()
+    -- An hour between the two it has, and the later one again, cheaper and with more listed.
+    deliver({ k = "hh", h = h - 3, left = 2, m = { [key] = ns.Base36(72301) .. ".2s..9" } })
+    deliver({ k = "hh", h = h - 2, left = 1, m = { [key] = ns.Base36(72301) .. ".2r.5u.1" } })
+    T.eq(#printed, 0, "not until the last hour")
+    -- Too old to keep, and the hour still going: left out.
+    deliver({ k = "hh", h = h - 7 * 24, left = 0, m = { [key] = ns.Base36(72302) .. ".2s.." } })
+    T.eq(ns.db.historyHourly[key][72301], ("%d:120:130:4|%d:100:100:9|%d:99:210:2"):format(h - 5, h - 3, h - 2),
+      "in order; the hour it had keeps its typical, the cheaper cheapest and the most listed")
+    T.eq(ns.db.historyHourly[key][72302], nil, "a week old")
+    T.eq(ns:MergeHistoryHour(key, h, ns.Base36(72302) .. ".2s.."), 0, "the hour still going")
+    T.eq(#printed, 1)
+    T.ok(printed[1] and printed[1]:find("filled in 2 hours of hour-by-hour prices", 1, true), "says how many hours")
+  end)
+  ns.Print = realPrint
+  assert(ok, err)
+  ns:SyncCommand("unpair")
+end)
+
 T.test("Price history: days from the partner are merged, then reported once", function()
   ns:SyncCommand("unpair")
   setup(false)
@@ -594,4 +708,54 @@ T.test("/fl sync books reports both sides", function()
   ns:SyncCommand("books")
   ns:SyncCommand("unpair")
   ns:SyncCommand("books")
+end)
+
+-- Frank's /fl perf, November 29: 120 hours merged one at a time made 100 MB of leftovers.
+T.test("Hour by hour: several hours go into each item in one pass", function()
+  local key = ns.MarketKey()
+  local h = math.floor(time() / 3600)
+  ns.db.historyHourly = ns.db.historyHourly or {}
+  ns.db.historyHourly[key] = ns.db.historyHourly[key] or {}
+  local hourly = ns.db.historyHourly[key]
+  hourly[72401] = ("%d:100:110:5"):format(h - 4)
+  hourly[72402] = nil
+  local b = ns.Base36
+  local n, changed = ns:MergeHistoryHours(key, {
+    [h - 6] = b(72401) .. ".2s..",                          -- before the hour it has
+    [h - 4] = b(72401) .. ".2s..1",                         -- the hour it has, no cheaper, fewer listed
+    [h - 2] = b(72401) .. ".2r.2t.3," .. b(1) .. ".1a..",   -- after it, and a second item
+  })
+  T.eq(hourly[72401], ("%d:100:100:0|%d:100:110:5|%d:99:101:3"):format(h - 6, h - 4, h - 2), "in order, the hour it had unchanged")
+  T.eq(hourly[72402], ("%d:46:46:0"):format(h - 2))
+  T.eq(n, 2, "two items changed")
+  T.ok(changed[h - 6] and changed[h - 2] and not changed[h - 4], "the hours that changed something")
+  hourly[72401], hourly[72402] = nil, nil
+end)
+
+-- Codex review of d616dce: with two sends still waiting to go, a failed send went back only
+-- to the second's start, so the first's prices were never sent again.
+T.test("Sync: two sends waiting, then the partner goes: the first one's prices go again", function()
+  ns:SyncCommand("unpair")
+  setup(false)
+  read()
+  local key = ns.MarketKey()
+  ns.db.prices[key] = ns.db.prices[key] or {}
+  local st = ns.db.sync[PARTNER:lower()]
+  local start, was = st.sentUpTo, S.now
+  for i = 1, 40 do ns.db.prices[key][73000 + i] = { m = 100 + i, t = S.now + 1 } end   -- (several pieces)
+  S.now = S.now + 2
+  ns:SyncSend(false)
+  local first = st.sentUpTo
+  ns.db.prices[key][73100] = { m = 5, t = S.now + 1 }
+  S.now = S.now + 2
+  ns:SyncSend(false)
+  T.ok(st.sentUpTo > first, "the second send moved the cursor on")
+  T.fire("CHAT_MSG_SYSTEM", "No player named " .. PARTNER .. " is currently playing.")
+  T.eq(st.sentUpTo, start, "back to before the first send still waiting")
+  for i = 1, 40 do ns.db.prices[key][73000 + i] = nil end
+  ns.db.prices[key][73100] = nil
+  S.now = was
+  T.runTimers()
+  sent = {}
+  ns:SyncCommand("unpair")
 end)

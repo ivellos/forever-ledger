@@ -106,6 +106,10 @@ local badgeIds = {}
 -- shopping lists (owner, October 2: so someone working on a shopping list can't buy a
 -- flip by accident, and someone farming flips can just keep scrolling).
 -- Returns { flips = {...}, lists = {...} }.
+-- Items the game hasn't been asked about this session: how many are looked at in full each
+-- time, and which have had their turn. Everyone gets one before anyone gets a second (Codex
+-- review, December 7: 200 the game never answers for kept the rest from ever being looked at).
+local unreadTurn = { max = 200, had = {} }
 local function buildQueue()
   local s = S()
   local market = ns.db.prices[ns.MarketKey()] or {}
@@ -140,8 +144,8 @@ local function buildQueue()
     local waiting = {}
     for _, t in ipairs(ns:ShoppingTargets()) do
       local n, avg = ns:CheapListings(t.id, t.limit)
-      local e = { id = t.id, limit = t.limit, any = t.any, reason = "list", list = t.list, want = t.want, n = n, cost = avg, suffix = t.suffix }
-      if n == 0 then e.waiting = true; waiting[#waiting + 1] = e else add("lists", e) end
+      local e = { id = t.id, limit = t.limit, any = t.any, reason = "list", list = t.list, want = t.want, n = n, cost = avg, suffix = t.suffix, held = t.held }
+      if n == 0 or t.held then e.waiting = true; waiting[#waiting + 1] = e else add("lists", e) end
     end
     for _, e in ipairs(waiting) do add("lists", e) end
   end
@@ -149,9 +153,27 @@ local function buildQueue()
 
   if view() == "flips" then
     local list = {}
-    for id in pairs(market) do
+    -- Most of the thousands of items are passed over with plain table reads: nothing listed,
+    -- seen too long ago (left out below anyway), or not under what a vendor pays. With a few
+    -- function calls for each it took 30 ms a time, 70 at most (Frank's /fl perf, December 7).
+    -- An item the game hasn't been asked about this session goes by its saved vendor price,
+    -- except 200 of them each time, in turn, which are looked at in full (that asks the game).
+    local sells, saved, watched = ns.sellNow, ns.db.vendorSell, ns.db.watchItems or {}
+    local oldest, unread, had = time() - DROP_SECONDS, unreadTurn.max, unreadTurn.had
+    for id, rec in pairs(market) do
+      local m, look = rec.m, false
+      if m and not rec.none and (not rec.t or rec.t >= oldest) then
+        local sell = sells[id]
+        if watched[id] then look = true
+        elseif sell then look = sell > m
+        else
+          local s = saved[id]
+          look = not (s and s > 0 and s <= m)
+          if not look and unread > 0 and not had[id] then look, unread, had[id] = true, unread - 1, true end
+        end
+      end
       -- Watched items (Watched.lua) join the flips at your price.
-      local f = ns:FlipOrWatched(id)
+      local f = look and ns:FlipOrWatched(id) or nil
       if f and checkedFlips[id] and (f.t or 0) <= checkedFlips[id] then f = nil end
       if f then
         -- Seen a while ago (you were away from the auction house): may well be gone. Shown
@@ -165,6 +187,7 @@ local function buildQueue()
         end
       end
     end
+    if unread > 0 and next(had) then wipe(had) end   -- everyone has had a turn: from the start again
     for _, e in ipairs(byProfit(list)) do add("flips", e) end
   end
   lap("flips")
@@ -516,6 +539,8 @@ function search()
   end
   Q.userPicked, Q.waitText, Q.waitHint = nil, nil, nil
   leaveStalePage()
+  -- Asked for now, so it's known by the time you can buy (limitDropped).
+  if Q.needsVendor(e) then ns.CheckSell(e.id, true) end
   Q.tries = (Q.tries or 0) + 1
   if Q.tries > 3 then finishTarget("no reply from the auction house."); return end
   -- Gear: the stat versions the whole-list reading just saw cheap enough (Sweep.lua), searched
@@ -714,7 +739,7 @@ buyNow = function(e, cash)
   local want
   if e.reason == "list" then
     want = e.want or math.huge
-    if Q.listLeft and ns.ListStillWanted then want = math.min(want, Q.listLeft(e.id)) end
+    if Q.listLeft and ns.ListStillWanted then want = math.min(want, Q.listLeft(e.id, e.limit)) end
     want = math.max(want, 0)
   elseif e.lane == "flips" then
     want = math.max(e.n or 1, 0)
@@ -914,28 +939,45 @@ end
 -- A shopping list item: how many the lists still want, read from the lists right now
 -- (not the queue's own copy), less any still unanswered, so the queue can never buy more
 -- than Want (owner's test, October 3: 601 Strange Dust bought for a Want of 2).
-local function listLeft(id)
-  return ns:ListStillWanted(id) - unanswered(id)
+-- limit: the price they'd be bought at (a list can want an item at two prices); without it,
+-- at any of the list's prices.
+local function listLeft(id, limit)
+  return ns:ListStillWanted(id, limit) - unanswered(id)
 end
 Q.listLeft = listLeft   -- (for the tests)
+-- Seconds before an item comes back when its list wants more of it than the row just bought:
+-- by then the gold has left and the list has counted the purchase.
+Q.MORE_IN = 2
 
 -- The list has all it wants. If that's only counting unanswered purchases, it comes back
 -- when they're taken as lost, not after the usual two minutes (Codex review, November 9).
 local function listHasAll(e)
   local waiting, newest = unanswered(e.id)
-  if waiting > 0 then
+  -- Its list is bought as a set and something else on it isn't cheap enough now
+  -- (ShoppingLists.lua ns:ListSetShort): looked at again in 20 seconds.
+  if waiting == 0 and select(2, ns:ListStillWanted(e.id)) == "set" then
+    finishTarget("waiting for the rest of its set to be at or under your price.", 20)
+  elseif waiting > 0 then
     finishTarget(("the list has all it wants, counting %d still waiting for an answer."):format(waiting),
       LATE_SECONDS - (GetTime() - newest) + 1)
+  elseif listLeft(e.id) > 0 then
+    finishTarget("its list wants more at another price.", Q.MORE_IN)
   else
     finishTarget("the list has all it wants.")
   end
 end
 Q.isSetAside = function(id) return done[id] ~= nil and GetTime() - done[id] < DONE_FOR end   -- (for the tests)
 
+-- Nothing more at this row's price: when its list also wants some at a higher one, and there
+-- are any, the seconds until it's back for those. Otherwise nil, the usual two minutes.
+function Q.higherIn(e)
+  return e.reason == "list" and ns.ListWantsHigher and ns:ListWantsHigher(e.id, e.limit) and Q.MORE_IN or nil
+end
+
 -- Returns false when it's done.
 local function capToList(e)
   if e.reason ~= "list" or not ns.ListStillWanted then return true end
-  local left = listLeft(e.id)
+  local left = listLeft(e.id, e.limit)
   if not e.want or e.want > left then
     ns:Debug(("Buy queue: %s, the queue wanted %s, the list still wants %s."):format(ns.ItemName(e.id),
       tostring(e.want), tostring(left)))
@@ -969,7 +1011,7 @@ local function planCommodity()
     -- Cheap enough, but more than you have.
     local r1 = n > 0 and AH.GetCommoditySearchResultInfo(e.id, 1)
     if r1 and r1.unitPrice and r1.unitPrice <= e.limit and r1.unitPrice > cash then tooPoor(r1.unitPrice); return end
-    finishTarget(("none left at %s or less."):format(limitText(e)), nil, true)
+    finishTarget(("none left at %s or less."):format(limitText(e)), Q.higherIn(e), true)
     return
   end
   Q.plan = { kind = "commodity", qty = qty, cost = cost, all = all, at = GetTime() }
@@ -1064,7 +1106,13 @@ local function again(reuse)
   local p = Q.plan
   Q.plan, Q.tries = nil, 0
   local e = Q.cur
-  if e and e.want and e.want <= 0 then finishTarget("you have all you wanted."); return end
+  if e and e.want and e.want <= 0 then
+    -- A list that wants the item in another place too (on its own and as a material) isn't
+    -- done with it: back in a moment, not after the usual two minutes (Codex review, December 7).
+    if e.reason == "list" and listLeft(e.id) > 0 then finishTarget("bought; its list wants more.", Q.MORE_IN)
+    else finishTarget("you have all you wanted.") end
+    return
+  end
   -- (Not after one from a row of several: the rest of the row may still be there.)
   if e and p and reuse and p.kind == "item" and p.key and not p.stack then
     e.boughtIDs = e.boughtIDs or {}
@@ -1077,7 +1125,7 @@ local function again(reuse)
     return
   end
   if e and p and reuse and p.kind == "commodity" and p.all then
-    finishTarget(("bought every one at %s or less."):format(limitText(e)))
+    finishTarget(("bought every one at %s or less."):format(limitText(e)), Q.higherIn(e))
     return
   end
   search()
@@ -1095,19 +1143,44 @@ end
 -- the purchase waits at Confirm). Never sent above what it is now: looked up again at the
 -- new limit, or let go. A higher limit leaves the plan as it is, since it was planned
 -- under the lower one (Codex review, November 10). True when it stepped in.
+-- What a vendor pays is read from the game again first, since a hotfix can change it while
+-- you play (December 7: Bottled Screams, 2g 50s to 50s, bought at a loss). If the game has
+-- to be asked for it, nothing is bought until it has answered.
+Q.ASKING = "Checking what a vendor pays for it: try again in a moment."
+-- Whether only what a vendor pays makes it worth its limit: every vendor flip or watched item
+-- that a price of yours doesn't cover now. Not by why it was listed: one listed at your price
+-- and no longer watched is bought as a vendor flip (Codex review, December 7).
+function Q.needsVendor(e)
+  if not (e and (e.reason == "flip" or e.reason == "watch")) then return false end
+  local yours = ns.WatchPrice and ns:WatchPrice(e.id)
+  return not (yours and yours > 0 and yours >= (e.limit or 0))
+end
 local function limitDropped(e)
   if not (e and (e.reason == "flip" or e.reason == "watch") and ns.FlipLimitNow) then return false end
+  if Q.needsVendor(e) and not ns.CheckSell(e.id, true) then
+    trace("held: the game hasn't said what a vendor pays now")
+    Q.note = Q.ASKING
+    if refreshQueue then refreshQueue() end
+    return true
+  end
+  if Q.note == Q.ASKING then Q.note = nil end
   local now = ns:FlipLimitNow(e.id)
   if now and now >= (e.limit or 0) then return false end
   trace(("most to pay went down: %s to %s"):format(tostring(e.limit), tostring(now)))
+  -- Say so when it's because vendors pay less than when it was listed.
+  local sell = ns:GetSellPrice(e.id) or 0
+  local less = e.reason == "flip" and e.worth and sell < e.worth
+    and (sell > 0 and ("Vendors now pay %s for it, not %s"):format(money(sell), money(e.worth)) or "Vendors no longer buy it")
   if now then
     if Q.state == "price" or Q.state == "confirm" then pcall(AH.CancelCommoditiesPurchase) end
     e.limit = now
-    Q.note = "The most to pay for it went down: checking again."
+    e.worth = less and sell or e.worth
+    Q.note = less and (less .. ": checking again.") or "The most to pay for it went down: checking again."
     again()
   else
     dropCurrent()   -- (cancels one waiting at Confirm)
     Q.note = ("Not buying %s: it's no longer watched or a vendor flip."):format(ns.ItemName(e.id) or "that")
+    if less then Q.note = ("Not buying %s. %s."):format(ns.ItemName(e.id) or "that", less) end
     Q.built = 0
     rebuildNow()
   end
@@ -1132,7 +1205,7 @@ local function withinLimits(e, p)
   -- the list itself right before buying, counting purchases still waiting for an answer.
   if p and e and e.reason == "list" and (Q.state == "ready" or Q.state == "confirm") and ns.ListStillWanted then
     local units = p.kind == "commodity" and p.qty or 1
-    local left = listLeft(e.id)
+    local left = listLeft(e.id, e.limit)
     if units > left then
       if Q.state == "confirm" then pcall(AH.CancelCommoditiesPurchase) end
       ns:Debug(("Buy queue: stopped buying %d %s, the list only wants %d more."):format(units, ns.ItemName(e.id), left))
@@ -1322,7 +1395,7 @@ ns:On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", function()
     end
     local rec = (ns.db.prices[ns.MarketKey()] or {})[e.id]
     trace(("versions by name: %s; item level %s; full scan saw %s"):format(table.concat(seen, ", "),
-      tostring(select(4, ns.GetItemInfo(e.id))), rec and rec.sx or "none"))
+      tostring((select(4, ns.GetItemInfo(e.id)))), rec and rec.sx or "none"))   -- (no item info yet: nil, not nothing)
   end
   if #keys == 0 then
     -- A list without this item at all isn't the answer yet: the first one can be empty
@@ -1906,7 +1979,10 @@ local function laneRow(L, i)
     GameTooltip:SetItemByID(self.entry.id)
     ns:TooltipAddLine(" ")
     ns:TooltipAddLine(reasonLine(self.entry), T.accent[1], T.accent[2], T.accent[3], true)
-    if self.entry.waiting then
+    if self.entry.held then
+      ns:TooltipAddLine(ns.LocalizeText("Waiting for the rest of the set: %s is bought as a set, so nothing on it is bought until everything is at or under your price. Still waiting for %s."):format(
+        self.entry.list or "", ns.SetWaitingNames(self.entry.held)), 1, 0.82, 0, true)
+    elseif self.entry.waiting then
       ns:TooltipAddLine("Waiting: none listed at or under your price at the last search. Raise Up to on the list, or click Search all on the list again later.", 1, 0.82, 0, true)
     end
     if self.entry.stale then
@@ -2912,6 +2988,24 @@ local function buildListsView(parent)
   end)
   v.any:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+  -- Buy as a set (Xobekk, December 4): nothing is bought until everything still needed
+  -- is at or under its price, so a craft's list isn't left half bought.
+  v.set = T:Check(v, function(self)
+    local list = currentList()
+    if list then list.together = self:GetChecked() or nil; Q.built = 0; refreshLists() end
+  end)
+  v.set:SetPoint("LEFT", v.any.label, "RIGHT", 14, 0)
+  v.set.label:SetText("Buy as a set")
+  v.set:SetHitRectInsets(0, -(v.set.label:GetStringWidth() + 8), 0, 0)
+  v.set:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    ns:TooltipAddLine("Buy as a set", 1, 1, 1)
+    ns:TooltipAddLine("For a craft's materials: the Buy queue buys nothing from this list until everything it still needs is listed at or under your price, then buys the scarcest first. So you aren't left with half the materials while one never gets cheap enough.", nil, nil, nil, true)
+    ns:TooltipAddLine("Someone else can still buy the last ones before you do; the rest then waits again.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  v.set:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
   -- Add an item: shift-click, drag, or type its name; the most you'd pay; how many.
   v.add = hinted(v, 196, "Shift-click, drag or type an item", "LEFT")
   v.add:SetPoint("TOPLEFT", 10, -98)
@@ -3117,7 +3211,7 @@ end
 -- that's Blizzard's and can't be stopped (owner, October 2).
 local function onModifiedClick(link)
   local v = listsView
-  if not (v and v:IsVisible() and ns.Readable(link)) then return end
+  if not (v and v:IsVisible() and ns.Readable(link)) or Q.fromListRow then return end
   if IsModifiedClick and not IsModifiedClick("CHATLINK") then return end
   local id = ns.ItemIDFromLink(link)
   if not id then return end
@@ -3216,6 +3310,16 @@ local function listRow(i)
       end
     end
     ns:TooltipAddLine("Click to search for it on the auction house.", 0.6, 0.6, 0.6)
+    -- What the modified clicks do here, as the price click is set (Frank's is Ctrl-click,
+    -- which opens the price window instead of trying it on, December 5).
+    local s = ns.db.settings
+    local priceClick = s.priceWindow ~= false and ns.PriceClickName and ns:PriceClickName()
+    if priceClick then
+      ns:TooltipAddLine(ns.LocalizeText(s.priceClick == "ctrl" and "Shift-click to link it in chat, %s for its price window."
+        or "Shift-click to link it in chat, Ctrl-click to try it on, %s for its price window."):format(ns.LocalizeText(priceClick)), 0.6, 0.6, 0.6)
+    else
+      ns:TooltipAddLine("Shift-click to link it in chat, Ctrl-click to try it on.", 0.6, 0.6, 0.6)
+    end
     if r.kind == "item" and r.entry.mode == "craft" then
       local recipe = ns:RecipeFor(id)
       ns:TooltipAddLine(" ")
@@ -3232,6 +3336,18 @@ local function listRow(i)
   -- Click an item: search for it on the auction house (to look and buy by hand).
   r.hit:SetScript("OnClick", function()
     local id = (r.kind == "item" and r.entry.id) or (r.kind == "mat" and r.mat.id)
+    -- Shift-click links it in chat, Ctrl-click tries it on, as on any item (a Discord
+    -- player, December 2); the list's own Shift-click to add is skipped for it.
+    if id and IsModifiedClick and HandleModifiedItemClick and (IsShiftKeyDown() or IsControlKeyDown() or IsAltKeyDown()) then
+      local getInfo = C_Item and C_Item.GetItemInfo or GetItemInfo
+      local link = getInfo and select(2, getInfo(id))
+      if link then
+        Q.fromListRow = true
+        pcall(HandleModifiedItemClick, link)
+        Q.fromListRow = nil
+      end
+      return
+    end
     if id and not ns:SearchAuctionHouse(id) then
       ns:Print("Open the auction house, then click an item to search for it.")
     end
@@ -3538,6 +3654,8 @@ refreshLists = function()
   if list and not v.allowance:IsEditing() then v.allowance:SetValue(ns:ListAllowance(list)) end
   v.any:SetShown(list ~= nil and not search)
   v.any:SetChecked(list and list.anyPrice)
+  v.set:SetShown(list ~= nil and not search)
+  v.set:SetChecked(list and list.together)
   v.max:SetShown(not search)
   v.qty:SetShown(not search)
   v.addB:ClearAllPoints()
@@ -3779,6 +3897,7 @@ refreshLists = function()
   -- How far along the list is (lists are kept, so the same one works again next raid:
   -- what you have is counted afresh every time).
   local craftsReady = 0
+  local setShort = ns:ListSetShort(list)
   if list then
     for _, e in ipairs(list.items) do
       if e.mode == "craft" and not ns:ItemDone(e, list) then craftsReady = craftsReady + 1 end
@@ -3795,6 +3914,9 @@ refreshLists = function()
       or "|cff7fd39cComplete: you have everything on this list.|r")
   elseif craftsReady > 0 and matsShort == 0 and done + craftsReady == #list.items then
     v.info:SetText(ns.LocalizeText("|cff7fd39cYou have all the materials:|r %d to craft, then it's complete."):format(craftsReady))
+  elseif setShort and #setShort > 0 then
+    v.info:SetText(ns.LocalizeText("|cffffd100Buying as a set:|r nothing is bought until everything is at or under your price. Waiting for %s."):format(
+      ns.SetWaitingNames(setShort)))
   elseif not ns:IsAHOpen() then
     v.info:SetText(estimateText(list) .. ns.LocalizeFormatted("%d of %d items done%s. Open the auction house to search and buy.", done, #list.items,
       matsShort > 0 and ns.LocalizeText((", %d %s short"):format(matsShort, matsShort == 1 and "material" or "materials")) or ""))

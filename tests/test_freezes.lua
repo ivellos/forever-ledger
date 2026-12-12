@@ -389,3 +389,72 @@ T.test("Recipe index: paired corrections in two recipes are a change", function(
   ns:BuildUsageIndex()
   assert(ok, err)
 end)
+
+-- Frank's AH13, December 7: "ForeverLedger 135" frames over 100 ms, with nothing timed over
+-- 70 ms, and no telling which were from before the reload.
+T.test("Freeze watch: our frames over 100 ms since the reload, and those before it apart", function()
+  ns.ResetOver(nil)
+  ns.NoteOver({ ForeverLedger = 135, Bags = 5 })
+  local text = table.concat(ns.OverLines({ ForeverLedger = 135, Bags = 5 }), "\n")
+  T.ok(text:find("(or /fl perf reset): none; Forever Ledger 135 before that", 1, true), text)
+  ns.NoteOver({ ForeverLedger = 137, Bags = 9 })
+  local lines = ns.OverLines({ ForeverLedger = 137, Bags = 9 })
+  T.ok(lines[1]:find("Bags 4, ForeverLedger 2; Forever Ledger 135 before that", 1, true), lines[1])
+  T.eq(#lines, 2, "one line for the second it happened in")
+  T.ok(lines[2]:find("Forever Ledger 2; most timed work in one frame then", 1, true), lines[2])
+  ns.ResetOver({ ForeverLedger = 137, Bags = 9 })
+  T.eq(#ns.OverLines({ ForeverLedger = 137, Bags = 9 }), 1, "reset")
+  ns.ResetOver(nil)
+end)
+
+-- Codex review, December 7: the line about a slow frame named work from before the reset, or
+-- from the loading screen.
+T.test("Freeze watch: a slow frame isn't put down to work before a reset or a loading screen", function()
+  local S = T.S
+  local watch
+  for _, f in ipairs(S.frames) do
+    if f.events.LOADING_SCREEN_ENABLED and f.events.GET_ITEM_INFO_RECEIVED and f.scripts.OnUpdate then watch = f end
+  end
+  T.ok(watch, "the freeze watch's frame")
+  local function frame() watch.scripts.OnUpdate(watch, 0.01) end
+  local function event(name) watch.scripts.OnEvent(watch, name) end
+  local realLog, realPerf = ns.db.freezeLog, ns.perf
+  ns.perf = {}
+  wipe(S.timers)
+  local ok, err = pcall(function()
+    event("LOADING_SCREEN_DISABLED"); T.runTimers()
+    frame()
+    ns.ResetOver({ ForeverLedger = 1 })
+    ns.PerfNote("Before reset", 700); frame()
+    ns.NoteOver({ ForeverLedger = 1 })
+    ns.PerfNote("Before reset, unfinished", 800)
+    ns.ResetOver({ ForeverLedger = 1 })
+    ns.PerfNote("After reset", 3); frame()
+    ns.NoteOver({ ForeverLedger = 2 })
+    local line = ns.OverLines({ ForeverLedger = 2 })[2]
+    T.ok(line and line:find("3 ms (After reset)", 1, true), tostring(line))
+    event("LOADING_SCREEN_ENABLED")
+    ns.PerfNote("Loading work", 900); frame()
+    event("LOADING_SCREEN_DISABLED")
+    ns.PerfNote("Loading work", 900); frame()
+    T.runTimers()
+    ns.ResetOver({ ForeverLedger = 2 })
+    ns.PerfNote("Playing", 4); frame()
+    ns.NoteOver({ ForeverLedger = 3 })
+    line = ns.OverLines({ ForeverLedger = 3 })[2]
+    T.ok(line and line:find("4 ms (Playing)", 1, true), tostring(line))
+    -- The same without a reset.
+    event("LOADING_SCREEN_ENABLED")
+    ns.PerfNote("Loading work", 900); frame()
+    event("LOADING_SCREEN_DISABLED"); T.runTimers()
+    ns.NoteOver({ ForeverLedger = 3 })
+    ns.PerfNote("Playing on", 5); frame()
+    ns.NoteOver({ ForeverLedger = 4 })
+    line = ns.OverLines({ ForeverLedger = 4 })[3]
+    T.ok(line and line:find("5 ms (Playing on)", 1, true), tostring(line))
+  end)
+  event("LOADING_SCREEN_ENABLED")   -- (as it was: the tests never finish loading)
+  ns.ResetOver(nil)
+  ns.db.freezeLog, ns.perf = realLog, realPerf
+  assert(ok, err)
+end)

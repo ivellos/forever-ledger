@@ -44,6 +44,15 @@ T.test("Languages: the Trade channel found by the game's channel number", functi
   T.eq(ns.PickAdChannel({ { number = 5, name = "Trade (Services)" } }, function() end), 5)
 end)
 
+T.test("Customers: ads in General find the city's channel by its number", function()
+  local channels = { { number = 1, name = "Allgemein - Sturmwind" }, { number = 2, name = "Handel - Sturmwind" } }
+  local zones = { [1] = 1, [2] = 2 }
+  T.eq(ns.PickGeneralChannel(channels, function(number) return zones[number] end), 1)
+  T.eq(ns.PickGeneralChannel({ { number = 2, name = "Trade - City" }, { number = 1, name = "General - City" } }, function() end), 1,
+    "English name when the game doesn't say")
+  T.eq(ns.PickGeneralChannel({ { number = 2, name = "Trade - City" } }, function() end), nil, "none: nil")
+end)
+
 T.test("Languages: words for the customer finder from the language's file", function()
   local words, asking, offering = { Enchanting = { "enchanter" } }, { "lf" }, { "wts" }
   local services = { { key = "mage", words = { "water" } } }
