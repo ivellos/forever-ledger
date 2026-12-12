@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Writs: shows which orders this character has already done (each can be done only once since Blizzard's December 8 hotfix): hidden in the list unless you untick **Hide done**, left out of **Add yours to a shopping list**, and marked on the writ's tooltip.
 
 ### Changed
+- Russian text for the profession window, shopping lists, price history and one-time writs. Shorter headings leave room for the sort arrows.
 - Recipes: the new, mostly much lower material costs of about 190 recipes from Blizzard's December 8 hotfix (Runecloth Bag no longer needs dyes, for example), in profits, values, writ costs and shopping lists.
 - Recipes: materials are checked with the game after you log in and when you open a profession, so later hotfixes are picked up without an addon update.
 - Writs: the new reputation (175, 225 and 300), levels (Expert 20, Artisan 35) and coin pouches. What pouches paid before the hotfix no longer counts in the average.

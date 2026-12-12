@@ -389,12 +389,12 @@ function ns.RecipesListChanged() listGen = listGen + 1 end
 -- num: sorts high to low first (text sorts A to Z first; Type in the usual group order).
 local COLS = {
   { key = "name", label = "Recipe", w = 150, grow = 1 },
-  { key = "skill", label = "Skill", w = 36, num = true },
+  { key = "skill", label = "Skill", w = 58, num = true },
   { key = "known", label = "Known by", w = 110 },
-  { key = "source", label = "Where from (hover for all)", w = 250, grow = 1 },
+  { key = "source", label = "Where from (hover for all)", w = 216, grow = 1 },
   { key = "type", label = "Type", w = 104 },
   { key = "profit", label = "Per craft", w = 80, num = true },
-  { key = "pin", label = "", w = 36 },
+  { key = "pin", label = "", w = 48 },
 }
 local NUMERIC = {}   -- [key] = true for numbers, false for text; columns with a label only
 for _, c in ipairs(COLS) do if c.label ~= "" then NUMERIC[c.key] = c.num or false end end
@@ -696,7 +696,7 @@ local function getRow(i)
       r.cells[c.key] = fs
     end
   end
-  r.pin = T:Button(r, "Pin", 34, function(self)
+  r.pin = T:Button(r, "Pin", 46, function(self)
     local s = self:GetParent().src
     if s then ns:PinOnMap(s.mapID, s.x, s.y, s.npc or s.name) end
   end, 18)
@@ -1065,10 +1065,10 @@ local TRAINER_COLS = {
   { key = "name", label = "Trainer", w = 150, grow = 1 },
   { key = "skill", label = "", w = 0 },
   { key = "known", label = "Profession", w = 110 },
-  { key = "source", label = "Where", w = 240, grow = 1 },
+  { key = "source", label = "Where", w = 228, grow = 1 },
   { key = "type", label = "Tier", w = 90 },
   { key = "profit", label = "Title or note", w = 140 },   -- (330 + 230 ran off the window at its smallest: October 4)
-  { key = "pin", label = "", w = 36 },
+  { key = "pin", label = "", w = 48 },
 }
 
 -- Profession and tier from a trainer's title: "Expert Tailor", "Tailoring Trainer".

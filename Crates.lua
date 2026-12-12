@@ -809,7 +809,7 @@ function ns:RefreshCrates()
     h:SetPoint("LEFT", f.header, "LEFT", lay[c.key].x, 0)
     h:SetWidth(lay[c.key].w)
     h:SetJustifyH((c.key == "name" or c.key == "fill") and "LEFT" or "RIGHT")
-    h:SetText(c.label .. (c.key == "perFavor" and " ^" or ""))
+    h:SetText(ns.LocalizeText(c.label) .. (c.key == "perFavor" and " ^" or ""))
   end
 
   local s = S()
