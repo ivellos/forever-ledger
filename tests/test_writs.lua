@@ -368,3 +368,24 @@ T.test("Writs: coin pouches counted before the hotfix are kept aside", function(
   T.eq(p[2].n, 2, "crates' pouches didn't change"); T.eq(p[2].old, nil)
   p[1], p[2] = nil, nil
 end)
+
+T.test("Writs: Hide done keeps clear of the button however long its label is", function()
+  local theme, real = ns.Theme, ns.Theme.Check
+  local function placed(width)
+    local at
+    theme.Check = function(self, ...)
+      local c = real(self, ...)
+      c.label.GetStringWidth = function() return width end
+      c.SetPoint = function(_, ...) at = { ... } end
+      return c
+    end
+    local ok, err = pcall(ns.BuildWrits, ns, S.dummy())
+    theme.Check = real
+    assert(ok, err)
+    return at
+  end
+  local at = placed(140)
+  T.eq(at[1], "RIGHT"); T.eq(at[2], ns._writsTest.frame().addMine); T.eq(at[3], "LEFT")
+  T.ok(-at[4] >= 140 + 6, "the label (6 past the box) ends before the button: " .. tostring(at[4]))
+  T.eq(placed(50)[4], -78, "a short label keeps its place")
+end)
