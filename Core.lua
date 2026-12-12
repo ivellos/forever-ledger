@@ -726,7 +726,8 @@ local NEUTRAL_MAPS = { [1434] = true, [1446] = true, [1452] = true }
 -- comparing it with the neutral one (a player on Discord, December 9: "buy at Booty Bay, sell
 -- here", read at Booty Bay).
 function ns.FactionAHName()
-  local en, own = UnitFactionGroup and UnitFactionGroup("player")
+  local en, own
+  if UnitFactionGroup then en, own = UnitFactionGroup("player") end   -- (both: the second is in the player's language)
   return ns.LocalizeText("%s AH"):format(own or en or ns.LocalizeText("Your"))
 end
 local NEUTRAL_TOWNS = { ["Booty Bay"] = true, ["Gadgetzan"] = true, ["Everlook"] = true }

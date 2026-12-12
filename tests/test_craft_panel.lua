@@ -554,3 +554,26 @@ T.test("Most profit: sorted by either column, and only profitable goes by the sa
   T.eq(names("known", true, "ah"), "AB")
   T.eq(names("known", true, "vendor"), "BC")
 end)
+
+-- Codex review, December 12: after a hotfix the recipe was put right, but the panel worked its
+-- quote out again from the materials it had kept, the old ones.
+T.test("Profession window: new materials from the game count at once", function()
+  fresh()
+  local C = ns._craftTest
+  local old, cloth = C_TradeSkillUI, 4
+  C_TradeSkillUI = {
+    GetRecipeInfo = function() return { name = "Test Satchel", relativeDifficulty = 0, learned = true } end,
+    GetRecipeSchematic = function()
+      return { outputItemID = SACK, quantityMin = 1, quantityMax = 1, reagentSlotSchematics = {
+        { reagents = { { itemID = CLOTH } }, quantityRequired = cloth }, { reagents = { { itemID = THREAD } }, quantityRequired = 1 } } }
+    end,
+  }
+  local ok, err = pcall(function()
+    T.eq(C.quoteFor(990002).cost, 90)
+    cloth = 2
+    ns.recipeBookStamp = (ns.recipeBookStamp or 0) + 1   -- (what RecipeCheck.lua does when recipes change)
+    T.eq(C.quoteFor(990002).cost, 70, "2 cloth, not 4, without waiting")
+  end)
+  C_TradeSkillUI = old
+  if not ok then error(err, 0) end
+end)

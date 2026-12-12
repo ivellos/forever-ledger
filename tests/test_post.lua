@@ -110,3 +110,19 @@ T.test("Post: an item the game hasn't loaded is a commodity if it stacks", funct
   C_AuctionHouse, C_Item = realAH, realItem
   assert(ok, err)
 end)
+
+T.test("Post: what the auction house's reply showed is kept for posting", function()
+  local realAH, realItem, realInfo = C_AuctionHouse, C_Item, ns.GetItemInfo
+  C_AuctionHouse = { GetItemCommodityStatus = function() return 0 end }
+  C_Item, ns.GetItemInfo = nil, function() end
+  local ok, err = pcall(function()
+    T.eq(ns.PostIsCommodity({}, 990777), false, "nothing known: its own listing")
+    ns._postSeenCommodity[990777] = true   -- (a by-the-unit reply came for it)
+    T.eq(ns.PostIsCommodity({}, 990777), true)
+    C_AuctionHouse.GetItemCommodityStatus = function() return 1 end
+    T.eq(ns.PostIsCommodity({}, 990777), false, "the game's own answer still comes first")
+  end)
+  C_AuctionHouse, C_Item, ns.GetItemInfo = realAH, realItem, realInfo
+  ns._postSeenCommodity[990777] = nil
+  assert(ok, err)
+end)

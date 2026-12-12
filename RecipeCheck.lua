@@ -87,6 +87,13 @@ local function sameMats(a, b)
   return same or matsKey(a) == matsKey(b)   -- (the same in another order)
 end
 
+-- Whatever reads a recipe from the game (a profession window, the recipe book, the panel's
+-- quotes) tells us, so a newer reading is what later fixes use (Codex review, December 12: an
+-- answer kept from earlier in the session put an older list back over a newer capture).
+function ns.NoteRecipeMats(id, mats)
+  if type(id) == "number" and type(mats) == "table" and #mats > 0 then checked[id] = copyOf(mats) end
+end
+
 -- Everything worked out from recipes is out of date.
 local function recipesChanged()
   ns.recipeBookStamp = (ns.recipeBookStamp or 0) + 1
@@ -98,8 +105,8 @@ end
 
 -- At login and after a sync or an import (a partner whose addon is older still sends the old
 -- materials): what the game said this session first, then the known hotfixes. Returns how
--- many were put right.
-function ns:FixSavedRecipes(db)
+-- many were put right. quiet: the caller sees to the rest (the game check, when it ends).
+function ns:FixSavedRecipes(db, quiet)
   local n = 0
   eachSaved(db, function(id, rec)
     local game = checked[id]
@@ -108,7 +115,7 @@ function ns:FixSavedRecipes(db)
     elseif not sameMats(rec.r, game) then new = copyOf(game) end
     if new then rec.r = new; n = n + 1 end
   end)
-  if n > 0 then
+  if n > 0 and not quiet then
     recipesChanged()
     ns:Debug("Recipes: new materials after a hotfix for", n, "saved recipes")
   end
@@ -120,14 +127,23 @@ ns:OnReady(function() ns:FixSavedRecipes(ns.db) end)
 -- The game's own materials
 ---------------------------------------------------------------------------
 local WAIT = 25          -- seconds after login (the game and other addons are busy before)
-local run, waiting       -- waiting: recipe IDs asked for while a check was going
+local run, waiting       -- waiting: recipe IDs asked for while a check was going, or ALL
+local ALL = {}
 local count = { asked = 0, read = 0, changed = 0 }
 
 -- ids: only these (the open profession's), or nil for every recipe saved or built in.
 function ns:CheckRecipes(ids)
   local get = C_TradeSkillUI and C_TradeSkillUI.GetRecipeSchematic
   if not (get and ns.db and ns.ReadSchematic) then return end
-  if run and not run.stopped then waiting = ids or waiting; return end
+  if run and not run.stopped then
+    -- (Every recipe outweighs a few; a few more are added to those already waiting.)
+    if not ids or waiting == ALL then waiting = ALL
+    else
+      waiting = waiting or {}
+      for _, id in ipairs(ids) do waiting[#waiting + 1] = id end
+    end
+    return
+  end
   local only
   if ids then
     only = {}
@@ -136,7 +152,10 @@ function ns:CheckRecipes(ids)
     if not any then return end
   end
   run = ns.RunInSlices("Recipes: checked with the game", function()
-    -- Each recipe once, with every place that has it.
+    -- Each recipe once, with every place that has it. Saved records are only looked at
+    -- here: a sync or an import while this runs can put others in their place (Codex review,
+    -- December 12), so what the game says is written into the saved data at the end, as it
+    -- is then. The built-in list stays the same tables.
     local where, list = {}, {}
     local function add(id, rec)
       if type(id) ~= "number" or checked[id] or (only and not only[id]) then return end
@@ -147,7 +166,9 @@ function ns:CheckRecipes(ids)
     eachSaved(ns.db, add)
     ns.MaybeYield()
     for _, c in ipairs(ns.FOREVER_CRAFTS or {}) do add(c.id, c) end
-    local changed = 0
+    local changed, catalog = 0, 0
+    local builtIn = {}
+    for _, c in ipairs(ns.FOREVER_CRAFTS or {}) do builtIn[c] = true end
     for _, id in ipairs(list) do
       ns.MaybeYield()
       count.asked = count.asked + 1
@@ -159,7 +180,10 @@ function ns:CheckRecipes(ids)
         count.read = count.read + 1
         local differs = false
         for _, rec in ipairs(where[id]) do
-          if not sameMats(rec.r, mats) then rec.r, differs = copyOf(mats), true end
+          if not sameMats(rec.r, mats) then
+            differs = true
+            if builtIn[rec] then rec.r = copyOf(mats); catalog = catalog + 1 end
+          end
         end
         if differs then
           changed = changed + 1
@@ -167,17 +191,19 @@ function ns:CheckRecipes(ids)
         end
       end
     end
-    return changed
-  end, function(changed)
-    if changed > 0 then
-      count.changed = count.changed + changed
+    -- (No pause from here to the end: the saved data as it is now.)
+    local saved = ns:FixSavedRecipes(ns.db, true)
+    return changed, catalog + saved
+  end, function(changed, written)
+    if changed > 0 then count.changed = count.changed + changed end
+    if (written or 0) > 0 then
       recipesChanged()
       ns:Debug("Recipes: the game has other materials for", changed, "recipes, saved")
       if ns.RefreshUI then ns:RefreshUI() end
     end
     local more = waiting
     waiting = nil
-    if more then C_Timer.After(0, function() ns:CheckRecipes(more) end) end
+    if more then C_Timer.After(0, function() ns:CheckRecipes(more ~= ALL and more or nil) end) end
   end)
 end
 

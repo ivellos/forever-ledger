@@ -160,6 +160,10 @@ for i, g in ipairs(ns.BUILTIN_GROUPS or {}) do orderOf[g.id] = i end
 -- "not known yet" (0) for an item it hasn't loaded: then anything that stacks is a commodity.
 -- (A player on Discord, December 9: Khadgar's Whisker showed none listed, with 1,613 on sale;
 -- it was looked up as an item, so the commodity reply was never read.)
+-- What the auction house's replies showed this session (true: by the unit), for when the game
+-- still can't say at posting time (Codex review, December 12: the reply proved a commodity,
+-- then Post sent it as an item since the item still wasn't loaded).
+local seenCommodity = {}
 local function isCommodity(loc, id)
   local A = C_AuctionHouse
   if A and A.GetItemCommodityStatus and loc then
@@ -167,6 +171,7 @@ local function isCommodity(loc, id)
     if ok and st == 2 then return true end
     if ok and st == 1 then return false end
   end
+  if seenCommodity[id] ~= nil then return seenCommodity[id] end
   local stack
   if C_Item and C_Item.GetItemMaxStackSizeByID then
     local ok, n = pcall(C_Item.GetItemMaxStackSizeByID, id)
@@ -176,6 +181,7 @@ local function isCommodity(loc, id)
   return (tonumber(stack) or 1) > 1
 end
 ns.PostIsCommodity = isCommodity   -- (tests)
+ns._postSeenCommodity = seenCommodity   -- (tests)
 
 local function readBags()
   local byId, list = {}, {}
@@ -440,6 +446,7 @@ end
 ns:On("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
   if asking and asking.id == itemID then
     asking.commodity = true
+    seenCommodity[itemID] = true
     readLive(false)
   end
 end)
@@ -448,6 +455,7 @@ ns:On("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
     -- Gear: only the version asked for (its stats), when the reply says which.
     local want = asking.itemKey and asking.itemKey.itemSuffix or 0
     if (itemKey.itemSuffix or 0) ~= want then return end
+    seenCommodity[asking.id] = false
     asking.replyKey = itemKey
     readLive(false)
   end

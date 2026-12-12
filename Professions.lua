@@ -222,6 +222,7 @@ function ns:ReadRecipe(id, info)
     rec.out = s.outputItemID
     if s.quantityMin then rec.oq = ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2 end
     rec.r, ready = schematicMats(s)
+    if ready and ns.NoteRecipeMats then ns.NoteRecipeMats(id, rec.r) end   -- (RecipeCheck.lua)
   else
     local n = safe(T.GetRecipeNumReagents, id) or 0
     for i = 1, n do

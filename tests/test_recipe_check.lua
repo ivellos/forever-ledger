@@ -103,3 +103,64 @@ T.test("Recipes: the game's own materials replace saved and built-in ones; no an
   C.forget(); wipe(S.timers)
   if not ok then error(err, 0) end
 end)
+
+-- Codex review, December 12: three ways an older list of materials could stay or come back.
+local function gameStub(known, asked)
+  return { GetRecipeSchematic = function(id)
+    asked[#asked + 1] = id
+    local k = known[id]
+    if not k then return nil end
+    local slots = {}
+    for i, m in ipairs(k) do slots[i] = { reagents = { { itemID = m[1] } }, quantityRequired = m[2] } end
+    return { reagentSlotSchematics = slots }
+  end }
+end
+local function withGame(known, asked, fn, slow)
+  T.resetDB(); C.forget(); wipe(S.timers)
+  local old, oldF, oldRefresh, realClock = C_TradeSkillUI, ns.FOREVER_CRAFTS, ns.RefreshUI, debugprofilestop
+  ns.RefreshUI = function() end
+  ns.FOREVER_CRAFTS = {}
+  C_TradeSkillUI = gameStub(known, asked)
+  if slow then local ms = 0; debugprofilestop = function() ms = ms + 10; return ms end end   -- (a pause at every chance)
+  local ok, err = pcall(fn)
+  C_TradeSkillUI, ns.FOREVER_CRAFTS, ns.RefreshUI, debugprofilestop = old, oldF, oldRefresh, realClock
+  C.forget(); wipe(S.timers)
+  if not ok then error(err, 0) end
+end
+
+T.test("Recipes: a sync while the game check runs gets the game's materials too", function()
+  local asked = {}
+  withGame({ [501] = { { 70001, 2 } } }, asked, function()
+    ns.db.chars.x = { name = "Me Person", profs = { Testing = { recipes = { [501] = { n = "One", r = { { 70001, 9 } } } } } } }
+    ns:CheckRecipes({ 501 })
+    -- (paused: a newer copy from a partner takes the old one's place)
+    ns.db.chars.x.profs.Testing.recipes[501] = { n = "One", r = { { 70001, 7 } } }
+    T.runTimers()
+    T.eq(ns.db.chars.x.profs.Testing.recipes[501].r[1][2], 2, "the record there now, not the one replaced")
+  end, true)
+end)
+
+T.test("Recipes: a newer reading from the game wins over one from earlier in the session", function()
+  local asked = {}
+  local known = { [501] = { { 70001, 4 } } }
+  withGame(known, asked, function()
+    ns:CheckRecipes({ 501 }); T.runTimers()
+    known[501] = { { 70001, 2 } }
+    local rec, ready = ns:ReadRecipe(501, { name = "One" })   -- (the profession window reads it)
+    T.ok(ready); T.eq(rec.r[1][2], 2)
+    ns.db.chars.y = { name = "Partner Person", profs = { Testing = { recipes = { [501] = { n = "One", r = { { 70001, 4 } } } } } } }
+    ns:FixSavedRecipes(ns.db)
+    T.eq(ns.db.chars.y.profs.Testing.recipes[501].r[1][2], 2, "not the 4 asked earlier")
+  end)
+end)
+
+T.test("Recipes: asking for every recipe during a profession's check isn't lost", function()
+  local asked = {}
+  withGame({ [501] = { { 70001, 2 } }, [502] = { { 70001, 3 } } }, asked, function()
+    ns.db.recipeBook.Testing = { [501] = { n = "One", r = { { 70001, 9 } } }, [502] = { n = "Two", r = { { 70001, 9 } } } }
+    ns:CheckRecipes({ 501 })
+    ns:CheckRecipes()   -- (the login check, while the profession's runs)
+    T.runTimers()
+    T.eq(ns.db.recipeBook.Testing[502].r[1][2], 3, "the full check ran after")
+  end, true)
+end)

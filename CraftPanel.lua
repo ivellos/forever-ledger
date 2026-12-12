@@ -223,11 +223,14 @@ end
 
 -- A recipe as the game has it, with its materials read once (they don't change), and
 -- its color, learned and skill-ups read fresh.
-local recipes = {}
+-- Read again once recipes change (RecipeCheck.lua after a hotfix; Codex review, December 12:
+-- the quotes were worked out again from the materials kept here, the old ones).
+local recipes, recipesStamp = {}, nil
 local function gameRecipe(recipeID)
   local TS = C_TradeSkillUI
   local info = TS and call(TS.GetRecipeInfo, recipeID)
   if type(info) ~= "table" then return end
+  if recipesStamp ~= ns.recipeBookStamp then recipes, recipesStamp = {}, ns.recipeBookStamp end
   local rec = recipes[recipeID]
   if not rec then
     local ready
@@ -413,12 +416,14 @@ local function due(kept, at, wait)
 end
 
 -- Quotes for the rows, kept until a setting changes or prices did (above).
-local quotes, quoteStamp, quoteAt, quoteFlags, quoteWith = {}, nil, nil, nil, nil
+local quotes, quoteStamp, quoteAt, quoteFlags, quoteWith, quoteBook = {}, nil, nil, nil, nil, nil
 local flagsAt, flagsKept
 local function quoteFor(recipeID)
   if flagsAt ~= GetTime() then flagsAt, flagsKept = GetTime(), flagsNow() end   -- (once a frame, not once a row)
-  if flagsKept ~= quoteFlags or due(quoteStamp, quoteAt, PRICE_WAIT) then
+  -- (New materials count at once; prices that moved wait their turn.)
+  if flagsKept ~= quoteFlags or quoteBook ~= ns.recipeBookStamp or due(quoteStamp, quoteAt, PRICE_WAIT) then
     quotes, quoteStamp, quoteAt, quoteFlags, quoteWith = {}, valuesStamp(), GetTime(), flagsKept, quoteOpts()
+    quoteBook = ns.recipeBookStamp
   end
   local q = quotes[recipeID]
   if q == nil then
