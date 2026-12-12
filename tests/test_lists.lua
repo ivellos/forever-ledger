@@ -277,3 +277,196 @@ T.test("Crate lists count purchases still in the mail", function()
   ns.db.onTheWay = { [ME] = { [ID] = { n = 6, base = 4, t = S.now } } }
   T.eq(ns:ListStillWanted(ID), 0)
 end)
+
+---------------------------------------------------------------------------
+-- Buy as a set (Xobekk, December 4): nothing bought until everything is cheap enough
+---------------------------------------------------------------------------
+T.test("Buy as a set: waits until every item is listed at or under its price", function()
+  local list = buyList({ id = 50060, max = 100, qty = 4 }, { together = true })
+  list.items[2] = { id = 50061, max = 200, qty = 2 }
+  price(50060, { m = 90, q = 10, l = "90:6,120:10" })
+  price(50061, { m = 250, q = 5, l = "250:5" })
+  T.eq(ns:ListStillWanted(50060), 0, "the set isn't ready: nothing bought")
+  T.eq(select(2, ns:ListStillWanted(50060)), "set")
+  local short = ns:ListSetShort(list)
+  T.eq(#short, 1); T.eq(short[1].t.id, 50061); T.eq(short[1].n, 0)
+  local targets = ns:ShoppingTargets()
+  T.eq(#targets, 2, "both still shown, as waiting")
+  T.ok(targets[1].held and targets[2].held)
+  -- The second item comes down: now both are bought.
+  price(50061, { m = 150, q = 5, l = "150:3,250:5" })
+  T.eq(ns:ListStillWanted(50060), 4)
+  T.eq(ns:ListStillWanted(50061), 2)
+  T.eq(#ns:ListSetShort(list), 0)
+end)
+
+T.test("Buy as a set: too few at the price, or prices too old, still waits", function()
+  local list = buyList({ id = 50062, max = 100, qty = 10 }, { together = true })
+  price(50062, { m = 90, q = 20, l = "90:6,150:20" })
+  T.eq(ns:ListStillWanted(50062), 0, "6 at the price, 10 wanted")
+  T.eq(ns:ListSetShort(list)[1].n, 6)
+  price(50062, { m = 90, q = 20, l = "90:12", t = S.now - 13 * 3600 })
+  T.eq(ns:ListSetShort(list)[1].n, nil, "older than prices are trusted: unknown")
+  T.eq(ns:ListStillWanted(50062), 0)
+  price(50062, { m = 90, q = 20, l = "90:12" })
+  T.eq(ns:ListStillWanted(50062), 10)
+end)
+
+T.test("Buy as a set: scarcest first, and what's bought isn't needed again", function()
+  local list = buyList({ id = 50063, max = 100, qty = 2 }, { together = true })
+  list.items[2] = { id = 50064, max = 100, qty = 5 }
+  price(50063, { m = 50, q = 40, l = "50:40" })
+  price(50064, { m = 50, q = 6, l = "50:6" })
+  local targets = ns:ShoppingTargets()
+  T.eq(targets[1].id, 50064, "6 listed for 5 wanted goes first")
+  T.eq(targets[2].id, 50063)
+  ns:NoteListPurchase(50064, 5)
+  price(50064, { m = 50, q = 1, l = "50:1" })
+  T.eq(ns:ListStillWanted(50063), 2, "the bought item no longer holds the set")
+end)
+
+T.test("Buy as a set: another list buying the same item isn't held back", function()
+  local set = buyList({ id = 50065, max = 100, qty = 1 }, { together = true })
+  set.items[2] = { id = 50066, max = 100, qty = 1 }
+  local plain = ns:NewShoppingList("Other")
+  plain.on = true
+  plain.items[1] = { id = 50065, max = 100, qty = 3 }
+  price(50065, { m = 50, q = 10, l = "50:10" })
+  price(50066, { m = 500, q = 10, l = "500:10" })
+  T.eq(ns:ListStillWanted(50065), 3, "the other list's Want")
+  local n = 0
+  for _, t in ipairs(ns:ShoppingTargets()) do if t.id == 50065 then n = n + 1 end end
+  T.eq(n, 1, "one row for it")
+end)
+
+T.test("Buy as a set: waiting names, and shared with the list", function()
+  local short = { { t = { id = 50067, want = 10 }, n = 4 }, { t = { id = 50068, want = 1 }, n = 0 },
+    { t = { id = 50069, want = 1 } }, { t = { id = 50070, want = 1 }, n = 0 }, { t = { id = 50071, want = 1 }, n = 0 } }
+  local text = ns.SetWaitingNames(short)
+  T.ok(text:find("(4 of 10 at your price)", 1, true), text)
+  T.ok(text:find("(none at your price)", 1, true))
+  T.ok(text:find("(not looked at lately)", 1, true))
+  T.ok(text:find("and 2 more", 1, true))
+  local list = buyList({ id = 50060, max = 100 }, { together = true })
+  local shared = ns:ExportShoppingList(list)
+  T.ok(shared:find("buy as a set", 1, true))
+  ns.db.shopping.lists = {}
+  T.ok(ns:ImportShoppingLists(shared))
+  T.eq(ns.db.shopping.lists[1].together, true)
+  T.eq(ns.db.shopping.lists[1].on, false, "imports never buy by themselves")
+end)
+
+---------------------------------------------------------------------------
+-- One item wanted twice on a list: on its own and as a material (Codex review, December 7)
+---------------------------------------------------------------------------
+local FRAME, GEAR = 50170, 50171
+-- Buy `own` gears, and craft a frame from `mat` gears.
+local function ownAndMaterial(own, mat, ownMax, matMax, extra)
+  S.items[GEAR] = { name = "Test Gear", stack = 20 }
+  S.items[FRAME] = { name = "Test Frame", stack = 20 }
+  ns.db.chars.gears = { name = "Gear Maker", profs = { Engineering = { recipes = {
+    [71] = { n = "Test Frame", out = FRAME, oq = 1, r = { { GEAR, mat } } } } } } }
+  ns:ForgetRecipeIndex()
+  local list = buyList({ id = GEAR, max = ownMax, qty = own }, extra)
+  list.items[2] = { id = FRAME, mode = "craft", qty = 1 }
+  list.matMax = { [GEAR] = matMax }
+  return list
+end
+local function done() ns.db.chars.gears = nil; ns:ForgetRecipeIndex() end
+
+T.test("An item wanted on its own and as a material: both, in one row", function()
+  local list = ownAndMaterial(1, 1, 100, 100)
+  price(GEAR, { m = 50, q = 10, l = "50:10" })
+  T.eq(#ns:ShoppingTargets(), 1)
+  T.eq(ns:ShoppingTargets()[1].want, 2)
+  T.eq(ns:ListStillWanted(GEAR), 2)
+  ns:NoteListPurchase(GEAR, 1, 50)
+  T.eq(ns:ListStillWanted(GEAR), 1)
+  ns:NoteListPurchase(GEAR, 1, 50)
+  T.eq(ns:ListStillWanted(GEAR), 0)
+  T.eq(list.items[1].bought, 1); T.eq(list.matBought[GEAR], 1)
+  done()
+end)
+
+T.test("Buy as a set: one listing doesn't cover an item wanted twice", function()
+  local list = ownAndMaterial(1, 1, 100, 100, { together = true })
+  price(GEAR, { m = 50, q = 1, l = "50:1" })
+  T.eq(ns:ListStillWanted(GEAR), 0, "one listed, two needed")
+  T.eq(ns:ListSetShort(list)[1].n, 1)
+  T.ok(ns.SetWaitingNames(ns:ListSetShort(list)):find("1 of 2", 1, true))
+  price(GEAR, { m = 50, q = 2, l = "50:2" })
+  T.eq(ns:ListStillWanted(GEAR), 2)
+  -- Different prices: 2 for 50c or less and 1 for 100c or less.
+  list.items[1].max, list.items[1].qty = 50, 2
+  price(GEAR, { m = 40, q = 3, l = "40:1,90:3" })
+  T.eq(ns:ListStillWanted(GEAR), 0, "three listed, but only one at 50c or less")
+  T.eq(ns:ListSetShort(list)[1].n, 2)
+  price(GEAR, { m = 40, q = 3, l = "40:2,90:3" })
+  T.eq(#ns:ListSetShort(list), 0)
+  done()
+end)
+
+T.test("An item wanted at two prices: the low one is never passed", function()
+  local list = ownAndMaterial(1, 1, 50, 100)
+  price(GEAR, { m = 40, q = 3, l = "40:1,90:3" })
+  local t = ns:ShoppingTargets()[1]
+  T.eq(t.limit, 50, "the cheap one first"); T.eq(t.want, 2, "either may have it")
+  T.eq(ns:ListStillWanted(GEAR, 100), 1, "only the material at up to 100c")
+  ns:NoteListPurchase(GEAR, 1, 40)
+  T.eq(list.items[1].bought, 1, "counted for the lower price")
+  price(GEAR, { m = 90, q = 2, l = "90:2" })
+  t = ns:ShoppingTargets()[1]
+  T.eq(t.limit, 100); T.eq(t.want, 1)
+  -- Nothing at 50c: only the material's is bought, and it isn't counted for the other.
+  list = ownAndMaterial(1, 1, 50, 100)
+  t = ns:ShoppingTargets()[1]
+  T.eq(t.limit, 100); T.eq(t.want, 1)
+  T.eq(ns:ListWantsHigher(GEAR, 50), true)
+  ns:NoteListPurchase(GEAR, 1, 90)
+  T.eq(list.items[1].bought, nil); T.eq(list.matBought[GEAR], 1)
+  T.eq(ns:ListStillWanted(GEAR, 100), 0, "no second one at 90c")
+  T.eq(ns:ListWantsHigher(GEAR, 50), false)
+  done()
+end)
+
+T.test("A purchase over a line's price isn't counted for it, even when the others are full", function()
+  -- (Codex review, December 7: two at 90c filled the 100c material and then the 50c line.)
+  local list = ownAndMaterial(1, 1, 50, 100)
+  price(GEAR, { m = 40, q = 3, l = "40:3" })
+  ns:NoteListPurchase(GEAR, 2, 90)
+  T.eq(list.matBought[GEAR], 1); T.eq(list.items[1].bought, nil)
+  list = ownAndMaterial(1, 1, 50, 100)
+  ns:NoteListPurchase(GEAR, 1, 200)
+  T.eq(list.items[1].bought, nil, "over both"); T.eq(list.matBought, nil)
+  -- Bought at any price: counts whatever it cost.
+  list.items[1].max = -1
+  ns:NoteListPurchase(GEAR, 1, 99999)
+  T.eq(list.items[1].bought, 1)
+  -- The price not known: items first, as before.
+  list = ownAndMaterial(1, 1, 50, 100)
+  ns:NoteListPurchase(GEAR, 2)
+  T.eq(list.items[1].bought, 1); T.eq(list.matBought[GEAR], 1)
+  done()
+end)
+
+T.test("Two Craft lines for one item share a craft that makes two", function()
+  local list = ownAndMaterial(1, 1, 100, 100)
+  ns.db.chars.gears.profs.Engineering.recipes[71].oq = 2
+  ns:ForgetRecipeIndex()
+  list.items = { { id = FRAME, qty = 1 }, { id = FRAME, qty = 1, mode = "craft" } }
+  T.eq(ns:ListMaterials(list)[1].need, 1)
+  list.items[1].mode = "craft"   -- (its Buy button, clicked)
+  T.eq(ns:ListMaterials(list)[1].need, 1, "one craft makes both")
+  list.items[1].qty = 2
+  T.eq(ns:ListMaterials(list)[1].need, 2, "three need two crafts")
+  done()
+end)
+
+T.test("ListStillWanted: a price lowered after the queue looked it up wants none at the old one", function()
+  local list = buyList({ id = 50172, max = 100, qty = 3 })
+  T.eq(ns:ListStillWanted(50172, 100), 3)
+  list.items[1].max = 60
+  T.eq(ns:ListStillWanted(50172, 100), 0)
+  T.eq(ns:ListStillWanted(50172), 3, "still wanted, at 60c")
+  T.eq(ns:ListStillWanted(50172, 60), 3)
+end)

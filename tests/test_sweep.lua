@@ -870,6 +870,65 @@ T.test("Full scan: one stopped while saving leaves a scan started in its place a
   wipe(S.timers)
 end)
 
+-- Frank's /fl perf, December 7: the end of a full scan took 105 ms in one frame.
+T.test("Full scan: items that sold out are counted a few milliseconds a frame too", function()
+  local Scan = ns.Scan
+  local key = ns.MarketKey()
+  local realMarket, realSold, realSnap = ns.db.prices[key], ns.RecordSold, ns.db.soldSnap
+  ns.db.prices[key] = {}
+  wipe(S.timers)
+  local items = {}
+  for id = 94060, 94069 do items[id] = "100:5:4" end
+  items[94060] = "100:5:44;120:1:4"   -- (two lots of 5 at 1s, one of 1)
+  local before = { v = 2, t = time() - 900, market = key, items = items }
+  ns.db.soldSnap = before
+  local sold, n = {}, 0
+  ns.RecordSold = function(_, id, gone) sold[id] = gone; n = n + 1 end
+  local realClock, ms = debugprofilestop, 0
+  debugprofilestop = function() ms = ms + 4; return ms end
+  rawset(AH, "GetNumReplicateItems", function() return 1 end)
+  rawset(AH, "GetReplicateItemInfo", function()
+    return nil, nil, 5, nil, nil, nil, nil, 500, nil, 500, nil, nil, nil, nil, nil, nil, 94060
+  end)
+  rawset(AH, "GetReplicateItemTimeLeft", function() return 4 end)
+  Scan.active, Scan.full, Scan.started = true, true, GetTime()
+  S.now = S.now + 200
+  T.fire("REPLICATE_ITEM_LIST_UPDATE")
+  T.ok(n > 0 and n < 10, "some in this frame: " .. n)
+  T.ok(ns.db.soldSnap == before, "the last scan's stays until this one is done")
+  T.runTimers()
+  T.eq(n, 10, "each once")
+  T.eq(sold[94060], 6, "one lot of 5 and the single one gone")
+  T.eq(sold[94069], 5)
+  T.eq(ns.db.soldSnap.items[94060], "100:5:4")
+  T.eq(ns.db.soldSnap.items[94069], nil)
+  T.eq(ns.db.soldSnap.v, 2)
+  T.eq(Scan.active, false)
+  debugprofilestop = realClock
+  rawset(AH, "GetNumReplicateItems", nil)
+  rawset(AH, "GetReplicateItemInfo", nil)
+  rawset(AH, "GetReplicateItemTimeLeft", nil)
+  ns.db.prices[key], ns.RecordSold, ns.db.soldSnap, ns.db.lastFullListings = realMarket, realSold, realSnap, nil
+  Scan.active, Scan.full = false, false
+  wipe(S.timers)
+end)
+
+T.test("Full scan: one price level with many listings is one step of the ladder", function()
+  local key = ns.MarketKey()
+  local units = {}
+  for i = 1, 50 do units[i] = { 30, 2 } end
+  units[51], units[52] = { 10, 1 }, { 40, 3 }
+  ns.RecordPrice(94070, units, "full")
+  T.eq(ns.db.prices[key][94070].l, "10:1,30:101,40:104")
+  for i = 1, 30 do units[i] = { i, 1 } end
+  for i = 31, 52 do units[i] = nil end
+  ns.RecordPrice(94070, units, "full")
+  local l = ns.db.prices[key][94070].l
+  T.eq(select(2, l:gsub(":", ":")), 20, "20 levels at most")
+  T.ok(l:find(",20:20$"), l)
+  ns.db.prices[key][94070] = nil
+end)
+
 T.test("Full scan: a lot bought in part counts only the part bought as sold", function()
   local Scan = ns.Scan
   local key = ns.MarketKey()

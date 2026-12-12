@@ -62,15 +62,16 @@ end
 ---------------------------------------------------------------------------
 local function unitCost(id)
   -- The cheaper of a vendor and the auction house.
-  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:GetPrice(id))
+  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:SeenPrice(id))
   if vendor and ah then return math.min(vendor, ah) end
   return vendor or ah
 end
 
--- Profit per craft at today's prices, and the output's best option (or nil).
+-- Profit per craft at today's prices, and the output's best option (or nil). Never from a
+-- starting price: the output has to have been seen on the auction house.
 local function craftValue(r)
   if not r.out then return end
-  local best = ns:BestOption(r.out)
+  local best = ns:SeenOption(r.out)
   if not best then return end
   local cost = 0
   for _, m in ipairs(r.r or {}) do
@@ -105,10 +106,10 @@ end
 -- `fc` marks them, `learn` is the recipe item's required skill where the game has one
 -- (so the recipe is taught by an item), `rank` the skill the craft starts at.
 ---------------------------------------------------------------------------
-local fcByProf
+local fcByProf, fcStamp
 local function foreverBook(prof)
-  if not fcByProf then
-    fcByProf = {}
+  if not fcByProf or fcStamp ~= ns.recipeBookStamp then   -- (a recipe's materials can change: RecipeCheck.lua)
+    fcByProf, fcStamp = {}, ns.recipeBookStamp
     for _, e in ipairs(ns.FOREVER_CRAFTS or {}) do
       local t = fcByProf[e.prof] or {}
       fcByProf[e.prof] = t
@@ -418,6 +419,7 @@ local function sourceKind(src, fromItem)
   return src.kind
 end
 ns.RecipeSourceKind = sourceKind   -- (tests)
+ns.RecipeBestSource = function(name, classic) return bestSource(name, classic) end   -- (CraftPanel.lua)
 
 -- The tabs: this character's professions (main ones first, then secondary), then
 -- Trainers; every other profession with a recipe book goes in the "Other professions"

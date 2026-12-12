@@ -60,8 +60,15 @@ end
 -- (owner's test, October 1: Simple Linen Pants showed 10,564% return, valued at the
 -- average of a few hopeful listings).
 local function ahSale(id, needListings)
-  local p, _, when, rec = ns:GetPrice(id)
+  local p, src, when, rec = ns:GetPrice(id)
   if not p then return end
+  -- A starting price (Baseline.lua) is the usual typical price: selling means its usual cheapest.
+  -- Only for the item itself: a chain needs a price seen on the auction house (ns:SeenPrice).
+  if src == "starting price" then
+    if needListings then return end
+    local _, low = ns:BaselinePrice(id)
+    if low and low < p then p = low end
+  end
   if needListings and rec and rec.q and rec.q < MIN_LISTED then return end
   -- A chain is what shuffles and list limits are worked out from: an old price there can
   -- mean overpaying on every unit (gold audit, November 9). maxAgeHours, as in GetPrice.
@@ -81,11 +88,14 @@ local function ahSale(id, needListings)
   -- chose the lower of the two). A real rise counts once the week's median has caught up,
   -- after about 4 days (the week, not Deals' window: all of history would take weeks).
   -- With fewer days the median still caps a price more than three times above it.
-  if needListings and ns.UsualPrice then
+  -- Settings, Prices: Disenchant and craft results at their usual price (on by default; a
+  -- Discord player, December 3, wanted rises to count sooner).
+  if needListings and ns.UsualPrice and ns.db.settings.chainUsualCap ~= false then
     local ok, usual, points = pcall(ns.UsualPrice, ns, id, "week")
     if ok and usual and usual < p and ((points or 0) >= 3 or p > usual * YOUNG_SPIKE) then p = usual end
   end
-  return ns:AuctionSaleValue(id, p)
+  local value, deposit, source = ns:AuctionSaleValue(id, p)
+  return value, deposit, source, src == "starting price"
 end
 
 local function vendorSale(id)
@@ -296,7 +306,7 @@ end
 local function buyCost(id)
   uses(id)
   -- The cheaper of a vendor and the auction house (see buyInfo in Shuffles.lua).
-  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:GetPrice(id))
+  local vendor, ah = ns:GetVendorBuyPrice(id), (ns:SeenPrice(id))
   if vendor and ah then return math.min(vendor, ah) end
   return vendor or ah
 end
@@ -325,6 +335,9 @@ end
 local VALUES_KEEP = 900
 local cache, cacheTime, dirty = {}, 0, false
 local listCache = {}    -- itemID = full options list at depth 0 (tooltips, finder)
+-- Items with anything in either: a scanned price drops its item's values, and most items
+-- have none (a full scan did that 7,000 times, making a dozen keys each).
+local inCache = {}
 -- Counts each time every value is thrown away (Gold making checks whether that happened
 -- while it worked its list out over several frames: Codex review, November 21).
 local thrownAway = 0
@@ -342,12 +355,13 @@ function ns:InvalidateValues(now)
     ns.DetailCount((now and "Values: all thrown away at once, asked by %s" or "Values: all marked out of date, asked by %s"):format(ns.DetailCaller()))
   end
   if now then
-    cache, listCache, cacheTime, dirty = {}, {}, GetTime(), false; thrownAway = thrownAway + 1
+    cache, listCache, inCache, cacheTime, dirty = {}, {}, {}, GetTime(), false; thrownAway = thrownAway + 1
     usedBy, changed, anyChanged = {}, {}, false
   else dirty = true end
 end
 local function dropItem(id)
-  listCache[id] = nil
+  if not inCache[id] then return end
+  inCache[id], listCache[id] = nil, nil
   for d = 0, MAX_STEPS + 1 do
     cache[id .. ":" .. d] = nil
     cache["all:" .. id .. ":" .. d] = nil
@@ -422,7 +436,7 @@ local function follow(nextID, depth, from)
   -- The full list, kept in the same cache (cleared together) so this stays cheap.
   local key = "all:" .. nextID .. ":" .. (depth + 1)
   local list = cache[key]
-  if not list then list = options(nextID, depth + 1); cache[key] = list end
+  if not list then list = options(nextID, depth + 1); cache[key], inCache[nextID] = list, true end
   carried(list)
   for _, alt in ipairs(list) do
     if not passesThrough(alt, from) then return alt end
@@ -440,7 +454,7 @@ local function sellable(id, depth, from)
   uses(id)
   local key = "all:" .. id .. ":" .. (depth + 1)
   local list = cache[key]
-  if not list then list = options(id, depth + 1); cache[key] = list end
+  if not list then list = options(id, depth + 1); cache[key], inCache[id] = list, true end
   carried(list)
   local found
   for _, o in ipairs(list) do
@@ -464,13 +478,15 @@ options = function(id, depth)
     if o.value and o.value > 0 then o.id = id; list[#list + 1] = o end
   end
 
-  local sale, deposit, source = ahSale(id, depth > 0)
+  local sale, deposit, source, starting = ahSale(id, depth > 0)
   -- The deposit allowance only when this item itself is what you'd list (owner, October
   -- 7: not for the dust from a disenchant or a craft's output down a chain, so the
   -- Disenchant finder, shuffles and shopping-list limits are unchanged). Deals and the
   -- Booty Bay view, which resell the item itself, use ns:AuctionSaleValue directly.
   if depth > 0 and sale and deposit then sale, deposit = sale + deposit, 0 end
-  add({ kind = "ah", value = sale, deposit = deposit, depositSource = source })
+  -- starting: from a bundled starting price. Worth to you shows it; a craft's profit leaves
+  -- it out (ns:SeenOption), as nobody was seen selling one (Codex, Frank agreed, December 7).
+  add({ kind = "ah", value = sale, deposit = deposit, depositSource = source, starting = starting or nil })
   local vendor = vendorSale(id)
   add({ kind = "vendor", value = vendor, vendorInstead = vendor and sale and deposit and deposit > 0 and sale <= vendor and sale + deposit > vendor })
 
@@ -556,7 +572,7 @@ best = function(id, depth)
   local hit = cache[key]
   if hit == nil then
     hit = options(id, depth)[1] or false
-    cache[key] = hit
+    cache[key], inCache[id] = hit, true
   end
   carried(hit)
   return hit or nil
@@ -573,7 +589,7 @@ local function freshCache()
   if ns.InSlices and ns.InSlices() then return end
   if (dirty and age > 30) or age > VALUES_KEEP then
     if ns.DetailCount then ns.DetailCount(dirty and "Values: all thrown away (marked out of date)" or "Values: all thrown away (15 minutes on)") end
-    cache, listCache, cacheTime, dirty = {}, {}, GetTime(), false
+    cache, listCache, inCache, cacheTime, dirty = {}, {}, {}, GetTime(), false
     usedBy, changed, anyChanged = {}, {}, false
     if ns.PerfNote then ns.PerfNote("Values thrown away (count only)", 0) end
   elseif anyChanged then
@@ -588,7 +604,7 @@ function ns.FreshValues() freshCache() end
 
 local function allOptions(id)
   local list = listCache[id]
-  if not list then list = options(id, 0); listCache[id] = list end
+  if not list then list = options(id, 0); listCache[id], inCache[id] = list, true end
   carried(list)
   return list
 end
@@ -598,6 +614,15 @@ function ns:BestOption(id)
   if not id or not ns.db then return end
   freshCache()
   return best(id, 0)
+end
+
+-- The best option that isn't a sale at a bundled starting price: for what a craft makes.
+function ns:SeenOption(id)
+  local o = ns:BestOption(id)
+  if not (o and o.starting) then return o end
+  for _, other in ipairs(ns:Options(id)) do
+    if not other.starting then return other end
+  end
 end
 
 -- A material as something you get from a disenchant: no deposit allowance, thin markets

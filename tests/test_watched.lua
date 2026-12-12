@@ -324,3 +324,120 @@ T.test("Deal check: costly items yield on elapsed budget before the count limit"
   T.runTimers()
   assert(ok, err)
 end)
+
+-- December 7: a hotfix took Bottled Screams from 2g 50s to 50s at vendors, and flips were
+-- still bought at the old limit.
+T.test("Buy queue: a flip isn't bought at a vendor price the game has since lowered", function()
+  local ID, start, realC = 93010, S.now, C_Item
+  local cancelled = 0
+  rawset(C_AuctionHouse, "CancelCommoditiesPurchase", function() cancelled = cancelled + 1 end)
+  local function waiting(limit, worth, state)
+    local e = { id = ID, lane = "flips", reason = "flip", limit = limit, worth = worth }
+    Q.lanes = { flips = { e }, lists = {} }
+    Q.cur, Q.plan, Q.state, Q.note = e, { kind = "commodity", qty = 1, cost = 20000, total = 20000 }, state, nil
+    return e
+  end
+  local ok, err = pcall(function()
+    S.items[ID] = { name = "Test Shrieks", sell = 25000 }
+    local e = waiting(22500, 25000, "confirm")
+    T.eq(Q.limitDropped(e), false, "nothing changed: buy as planned")
+    S.items[ID].sell = 5000
+    T.eq(Q.limitDropped(e), true, "not sent")
+    T.eq(cancelled, 1, "the waiting purchase is called off")
+    T.eq(e.limit, 4500, "looked up again at the new limit")
+    T.eq(e.worth, 5000)
+    T.ok(tostring(Q.note):find("Vendors now pay", 1, true), "says why: " .. tostring(Q.note))
+    -- The game has forgotten the item: nothing is bought until it answers.
+    e = waiting(4500, 5000, "ready")
+    S.now = S.now + 40
+    C_Item = { IsItemDataCachedByID = function() return false end, RequestLoadItemDataByID = function() end }
+    T.eq(Q.limitDropped(e), true, "held")
+    T.eq(Q.note, Q.ASKING)
+    T.eq(Q.state, "ready", "the plan stays")
+    T.eq(cancelled, 1)
+    T.fire("GET_ITEM_INFO_RECEIVED", ID, true)
+    T.eq(Q.limitDropped(e), false, "answered, the same price: goes ahead")
+    T.eq(Q.note, nil)
+  end)
+  C_Item = realC
+  rawset(C_AuctionHouse, "CancelCommoditiesPurchase", nil)
+  S.now, S.items[ID], ns.db.vendorSell[ID], ns.db.vendorSellChanged[ID] = start, nil, nil, nil
+  Q.cur, Q.plan, Q.state, Q.note, Q.lanes = nil, nil, "idle", nil, { flips = {}, lists = {} }
+  T.runTimers()
+  assert(ok, err)
+end)
+
+-- Codex review, December 7: the real click, with the game's price changed since the plan.
+local function clicking(id, plan, fn)
+  local realC, realMoney = C_Item, S.money
+  local names = { "PlaceBid", "IsThrottledMessageSystemReady", "SendSearchQuery", "SendBrowseQuery", "MakeItemKey" }
+  local real, bids = {}, {}
+  for _, n in ipairs(names) do real[n] = rawget(C_AuctionHouse, n) end
+  rawset(C_AuctionHouse, "PlaceBid", function(_, price) bids[#bids + 1] = price end)
+  rawset(C_AuctionHouse, "IsThrottledMessageSystemReady", function() return true end)
+  rawset(C_AuctionHouse, "SendSearchQuery", function() end)
+  rawset(C_AuctionHouse, "SendBrowseQuery", function() end)
+  rawset(C_AuctionHouse, "MakeItemKey", function(i) return { itemID = i } end)
+  S.items[id], S.money = { name = "Test Item " .. id, sell = 25000 }, 1000000
+  S.now = S.now + 1000   -- (not put back: the queue ignores a click earlier than its last)
+  local e = { id = id, lane = "flips", reason = plan, limit = 22500, worth = 25000 }
+  Q.forceActive, Q.armed, Q.lanes, Q.built = true, "flips", { flips = { e }, lists = {} }, GetTime()
+  Q.cur, Q.plan, Q.state, Q.note = e, { kind = "item", price = 20000, cost = 20000, auctionID = 1 }, "ready", nil
+  local ok, err = pcall(fn, e, bids, function() S.now = S.now + 1; ns:BuyQueueAct() end)
+  for _, n in ipairs(names) do rawset(C_AuctionHouse, n, real[n]) end
+  C_Item = realC
+  if ns:IsWatched(id) then ns:UnwatchItem(id) end
+  S.money, S.items[id], ns.db.vendorSell[id], ns.db.vendorSellChanged[id] = realMoney, nil, nil, nil
+  Q.forceActive, Q.armed, Q.cur, Q.plan, Q.state, Q.note, Q.lanes = nil, nil, nil, nil, "idle", nil, { flips = {}, lists = {} }
+  Q.lateBuys, Q.wonDue = {}, {}
+  T.runTimers()
+  assert(ok, err)
+end
+
+T.test("Buy queue: a flip waits for the game's answer, however recent the last reading", function()
+  clicking(93011, "flip", function(e, bids, click)
+    T.eq(ns:GetSellPrice(e.id), 25000)
+    S.now = S.now + 10
+    S.items[e.id].sell = 5000
+    C_Item = { IsItemDataCachedByID = function() return false end, RequestLoadItemDataByID = function() end }
+    click()
+    T.eq(#bids, 0, "read 10 seconds ago isn't enough")
+    T.eq(Q.note, Q.ASKING)
+    T.eq(Q.state, "ready")
+    T.fire("GET_ITEM_INFO_RECEIVED", e.id, true)
+    click()
+    T.eq(#bids, 0, "vendors pay 50s now: not bought at 2g")
+    T.eq(e.limit, 4500)
+  end)
+  clicking(93012, "flip", function(e, bids, click)
+    T.eq(ns:GetSellPrice(e.id), 25000)
+    S.now = S.now + 10
+    C_Item = { IsItemDataCachedByID = function() return false end, RequestLoadItemDataByID = function() end }
+    click()
+    T.eq(#bids, 0)
+    T.fire("GET_ITEM_INFO_RECEIVED", e.id, true)
+    click()
+    T.same(bids, { 20000 }, "the same price: the next click buys it")
+  end)
+end)
+
+T.test("Buy queue: an item no longer watched needs the vendor price now; your own price doesn't", function()
+  clicking(93013, "watch", function(e, bids, click)
+    ns:WatchItem(e.id, 22500)
+    T.eq(ns:GetSellPrice(e.id), 25000)
+    S.items[e.id].sell = 5000
+    ns:UnwatchItem(e.id)
+    Q.cur, Q.plan, Q.state = e, { kind = "item", price = 20000, cost = 20000, auctionID = 1 }, "ready"
+    click()
+    T.eq(#bids, 0, "not bought at the old vendor limit")
+  end)
+  clicking(93014, "watch", function(e, bids, click)
+    ns:WatchItem(e.id, 22500)
+    T.eq(ns:GetSellPrice(e.id), 25000)
+    S.items[e.id].sell = 5000
+    C_Item = { IsItemDataCachedByID = function() return false end, RequestLoadItemDataByID = function() end }
+    Q.cur, Q.plan, Q.state = e, { kind = "item", price = 20000, cost = 20000, auctionID = 1 }, "ready"
+    click()
+    T.same(bids, { 20000 }, "your price still covers it: bought without waiting")
+  end)
+end)

@@ -253,21 +253,25 @@ end
 -- How it adds up: the cheapest way to get a craft's materials, for that many
 ---------------------------------------------------------------------------
 
+-- An item's price levels on this auction house, cheapest first ({ price, how many }), or nil.
+function ns:GoldLadder(id)
+  local rec = (ns.db.prices[ns.MarketKey()] or {})[id]
+  if not (rec and rec.m and not rec.none) then return end
+  local ladder = rec.l and ns.LadderLevels(rec.l) or {}
+  if #ladder == 0 then ladder = { { rec.m, rec.q or 1 } } end
+  -- The ladder keeps the cheapest 20 price levels; the rest of what's listed is counted
+  -- at the last of them (a little low, but better than "can't be had" for a big batch).
+  local covered = 0
+  for _, lv in ipairs(ladder) do covered = covered + lv[2] end
+  if (rec.q or 0) > covered then ladder[#ladder + 1] = { ladder[#ladder][1], rec.q - covered } end
+  return ladder
+end
+
 -- An item as CraftPlan wants it: its ladder on this auction house, a vendor that sells it,
 -- a recipe of yours (or the recipe book's) that makes it, and how many you have, valued
 -- at what they'd bring (the better of a vendor and the auction house after the cut).
 function ns:GoldSource(id)
-  local rec = (ns.db.prices[ns.MarketKey()] or {})[id]
-  local ladder
-  if rec and rec.m and not rec.none then
-    ladder = rec.l and ns.LadderLevels(rec.l) or {}
-    if #ladder == 0 then ladder = { { rec.m, rec.q or 1 } } end
-    -- The ladder keeps the cheapest 20 price levels; the rest of what's listed is counted
-    -- at the last of them (a little low, but better than "can't be had" for a big batch).
-    local covered = 0
-    for _, lv in ipairs(ladder) do covered = covered + lv[2] end
-    if (rec.q or 0) > covered then ladder[#ladder + 1] = { ladder[#ladder][1], rec.q - covered } end
-  end
+  local ladder = ns:GoldLadder(id)
   local r = ns.RecipeFor and ns:RecipeFor(id)
   local recipe
   if r and not r.classic and r.r and #r.r > 0 then

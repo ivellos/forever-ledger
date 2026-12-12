@@ -18,6 +18,8 @@ local _, ns = ...
 -- shuffles[key] = { id, route, name, cap }; the lowest
 -- route cap wins. Typed prices always win. matUsual snapshots automatic Craft limits.
 -- on: buying from it in the Buy queue.
+-- together: buy as a set, only when everything still needed is at or under its price
+--   (ns:ListSetShort, December 4).
 -- max: copper, 0 = no limit set (not bought by the queue), -1 = any price.
 -- qty: Want, how many to buy (what's bought since Buy again counts: e.bought), nil = 1.
 -- anyQty: Want "any" (CurseForge request, October 22): keep buying it while it's at or
@@ -114,15 +116,18 @@ end
 -- Adds an item, or updates it if the list has it already. Returns the entry.
 -- suffix: one version of a gear item, "of the Monkey" (any level); the same item can
 -- be on a list once per version.
-function ns:AddToShoppingList(list, id, max, qty, suffix)
+-- mode: "buy" or "craft" for that line only (a list can buy some of an item and craft the
+-- rest, on two lines); nil: the first line with the item.
+function ns:AddToShoppingList(list, id, max, qty, suffix, mode)
   for _, e in ipairs(list.items) do
-    if e.id == id and e.suffix == suffix then
+    if e.id == id and e.suffix == suffix and (mode == nil or (e.mode == "craft") == (mode == "craft")) then
       if max ~= nil then ns:SetListItemPrice(e, max) end
       if qty then e.qty = qty end
       return e
     end
   end
-  local e = { id = id, max = max or 0, qty = qty, suffix = suffix, src = max ~= nil and "you" or "usual", offSet = max == 0 or nil }
+  local e = { id = id, max = max or 0, qty = qty, suffix = suffix, src = max ~= nil and "you" or "usual", offSet = max == 0 or nil,
+    mode = mode == "craft" and "craft" or nil }
   list.items[#list.items + 1] = e
   return e
 end
@@ -251,13 +256,19 @@ end
 -- see what the mats are and add those to the shopping list", with a box for how many).
 -- Adds to what the list already wants; automatic limits are the usual price plus the
 -- list's allowance, typed ones stay. list nil: a new list named after the item.
-function ns:CraftToShoppingList(id, crafts, list)
+-- recipe: the recipe to use ({ r, n }; the profession window's, which may make no item:
+-- id nil), else the one RecipeFor picks. quote: its RecipeQuote for that many crafts: what it
+-- makes goes on a Craft line, what it buys on a Buy line, both for a material it gets both ways
+-- (Codex review, November 30: one made unit turned the whole amount to Craft, which cost more
+-- than the panel said, and adding to that list again was refused).
+function ns:CraftToShoppingList(id, crafts, list, recipe, quote)
   crafts = tonumber(crafts) or 1
   if crafts ~= crafts or crafts < 1 or crafts > 10000 or crafts ~= math.floor(crafts) then
     return nil, "Choose a whole number of crafts from 1 to 10000."
   end
-  local recipe = id and ns:RecipeFor(id)
+  recipe = recipe or (id and ns:RecipeFor(id))
   if not (recipe and recipe.r and #recipe.r > 0) then return nil, "No recipe known for this item." end
+  local name = (id and ns.ItemName(id)) or recipe.n or (id and ("item " .. id)) or "?"
   if list then
     local exists = false
     for _, l in ipairs(ns:ShoppingLists()) do if l == list then exists = true end end
@@ -266,27 +277,51 @@ function ns:CraftToShoppingList(id, crafts, list)
     for _, e in ipairs(list.items) do
       for _, r in ipairs(recipe.r) do
         if e.id == r[1] and not e.suffix and e.mode == "craft" then
-          return nil, "This list crafts one of these materials. Choose another list, or make a new one."
+          -- With a quote the two kinds go on lines of their own; only a list that crafts the
+          -- material out of this very item would go round in circles.
+          local circle = not quote
+          for _, p in ipairs(quote and id and (ns:RecipeFor(e.id) or {}).r or {}) do if p[1] == id then circle = true end end
+          if circle then return nil, "This list crafts one of these materials. Choose another list, or make a new one." end
         end
       end
     end
   end
-  list = list or ns:NewShoppingList(ns.ItemName(id) or ("item " .. id))
-  for _, r in ipairs(recipe.r) do
+  list = list or ns:NewShoppingList(name)
+  -- What the list's Craft lines needed before this: a material already bought in full is
+  -- wanted again for the crafts added now, less what was bought.
+  local neededBefore = {}
+  for _, m in ipairs((ns:ListMaterials(list))) do neededBefore[m.id] = m.need end
+  local function add(itemID, qty, mode)
     local old
-    for _, e in ipairs(list.items) do if e.id == r[1] and not e.suffix then old = e; break end end
-    local completed = old and old.done and math.max(old.bought or 0, old.qty or 1)
-    local e = ns:AddToShoppingList(list, r[1], nil, (old and (old.qty or 1) or 0) + (r[2] or 1) * crafts)
+    for _, e in ipairs(list.items) do
+      if e.id == itemID and not e.suffix and (e.mode == "craft") == (mode == "craft") then old = e; break end
+    end
+    local completed = old and old.done and mode ~= "craft" and math.max(old.bought or 0, old.qty or 1)
+    local e = ns:AddToShoppingList(list, itemID, nil, (old and (old.qty or 1) or 0) + qty, nil, mode)
     if sourceOf(e) ~= "you" then
       e.max, e.src = ns:AutomaticListItemPrice(list, e)
       if e.src == "usual" then e.usualAllowance = ns:ListAllowance(list) end
     end
     if completed then e.bought = completed end
     e.done = nil
+    for _, p in ipairs(mode == "craft" and ns:RecipeFor(itemID).r or {}) do
+      if list.matDone and list.matDone[p[1]] then
+        list.matBought = list.matBought or {}
+        list.matBought[p[1]] = math.max(list.matBought[p[1]] or 0, neededBefore[p[1]] or 0)
+        list.matDone[p[1]] = nil
+      end
+    end
+  end
+  for i, r in ipairs(recipe.r) do
+    local units = (r[2] or 1) * crafts
+    local m = quote and quote.crafts == crafts and quote.mats[i]
+    local make = m and m.id == r[1] and ns:RecipeFor(r[1]) and math.min(m.made or 0, units) or 0
+    if units > make then add(r[1], units - make, "buy") end
+    if make > 0 then add(r[1], make, "craft") end
   end
   for i, l in ipairs(ns:ShoppingLists()) do if l == list then ns:SelectShoppingList(i); break end end
   ns:Print(("Added the materials for %d %s of %s to shopping list \"%s\". Check Want and Up to there (/fl lists)."):format(
-    crafts, crafts == 1 and "craft" or "crafts", ns.ItemName(id) or "?", list.name))
+    crafts, crafts == 1 and "craft" or "crafts", name, list.name))
   if ns.RefreshListsView then ns:RefreshListsView() end
   return list
 end
@@ -491,6 +526,7 @@ function ns:ExportShoppingList(list)
   -- (Older versions read "search list" / "buy list" and "buy this many"; still written.)
   lines[#lines + 1] = ns:IsSearchList(list) and "search list" or "buy list"
   if list.anyPrice then lines[#lines + 1] = "any price" end
+  if list.together then lines[#lines + 1] = "buy as a set" end
   if not ns:IsSearchList(list) then lines[#lines + 1] = "buy this many" end
   for _, e in ipairs(list.items) do
     local parts = { e.id .. " " .. ns.ItemName(e.id) }
@@ -535,6 +571,9 @@ function ns:ImportShoppingLists(text)
     elseif lower == "any price" then
       if not list then newList() end
       list.anyPrice = true
+    elseif lower == "buy as a set" then
+      if not list then newList() end
+      list.together = true
     elseif lower == "buy this many" or lower == "keep this many" then
       -- (Want is always how many to buy now.)
       if not list then newList() end
@@ -565,8 +604,7 @@ function ns:ImportShoppingLists(text)
           elseif f:match("^max%s") then max = ns.ParseMoneyLoose(f:match("^max%s+(.+)$"), "g") end
         end
         if max or qty or craft or anyQty then buying = true end
-        local e = ns:AddToShoppingList(list, id, max, qty, suffix)
-        if craft then e.mode = "craft" end
+        local e = ns:AddToShoppingList(list, id, max, qty, suffix, craft and "craft" or "buy")
         if anyQty then e.anyQty = true end
         items = items + 1
       else
@@ -613,14 +651,15 @@ local function wayTable(create)
   return t
 end
 
-function ns:NoteBoughtToMail(id, qty)
+-- each: what one cost, when known.
+function ns:NoteBoughtToMail(id, qty, each)
   if not (id and qty and qty > 0 and ns.db) then return end
   local way = wayTable(true)
   local w = way[id] or { n = 0 }
   local now = bagsAndBank(id)
   w.n, w.base, w.t = w.n + qty, w.base and math.min(w.base, now) or now, time()
   way[id] = w
-  ns:NoteListPurchase(id, qty)
+  ns:NoteListPurchase(id, qty, each)
 end
 
 function ns:InTheMail(id)
@@ -999,26 +1038,58 @@ function ns:BuyListAgain(list)
 end
 
 -- An auction house purchase: lists count it (not crate lists, which count what you
--- have), items first, then materials, only up to what each still needs.
-function ns:NoteListPurchase(id, qty)
+-- have), only up to what each line still needs. A list can want an item on a line of its own
+-- and as a material too, each up to its own price: with what one cost (each), it goes to the
+-- lowest of the prices that allow it, so the line with the higher one can still buy dearer
+-- ones and the other never counts one over its price; one over every line's price here is left
+-- for a later list, or counts for none (Codex reviews, December 7). When the price isn't
+-- known: items first, then materials. A line with no limit on how many comes after the rest.
+local function creditOrder(needs, each)
+  for i, n in ipairs(needs) do
+    n.i = i
+    if n.any then n.limit = math.huge end   -- (at any price)
+    n.fits = each and n.limit and n.limit >= each or false
+  end
+  if each then
+    for i = #needs, 1, -1 do if not needs[i].fits then table.remove(needs, i) end end
+  end
+  table.sort(needs, function(a, b)
+    if a.fits ~= b.fits then return a.fits end
+    if a.fits then
+      local ae, be = a.n == math.huge, b.n == math.huge
+      if ae ~= be then return be end
+      if a.limit ~= b.limit then return a.limit < b.limit end
+    end
+    return a.i < b.i
+  end)
+  return needs
+end
+
+function ns:NoteListPurchase(id, qty, each)
   for _, list in ipairs(data().lists) do
     -- (Only lists ticked to buy from: an old list ahead of this week's took the credit, and
     -- the Want was bought twice. Gold audit, November 9.)
     if list.on and ns:BuyMode(list) and qty > 0 then
+      local needs = {}
       for _, e in ipairs(list.items) do
-        if e.id == id and e.mode ~= "craft" and not e.done and qty > 0 then
-          local add = math.min(qty, ns:ListWant(e) - (e.bought or 0))
-          if add > 0 then e.bought, qty = (e.bought or 0) + add, qty - add end
+        if e.id == id and e.mode ~= "craft" and not e.done then
+          local limit, kind = ns:ItemLimit(list, e)
+          needs[#needs + 1] = { e = e, n = ns:ListWant(e) - (e.bought or 0), limit = limit, any = kind == "any" }
         end
       end
-      if qty > 0 then
-        for _, m in ipairs((ns:ListMaterials(list))) do
-          if m.id == id and m.buy > 0 then
-            local add = math.min(qty, m.buy)
+      for _, m in ipairs((ns:ListMaterials(list))) do
+        if m.id == id then needs[#needs + 1] = { n = m.buy, limit = m.limit, any = select(2, ns:MaterialLimit(list, id)) == "any" } end
+      end
+      for _, need in ipairs(creditOrder(needs, each)) do
+        local add = math.min(qty, need.n)
+        if add > 0 then
+          if need.e then
+            need.e.bought = (need.e.bought or 0) + add
+          else
             list.matBought = list.matBought or {}
             list.matBought[id] = (list.matBought[id] or 0) + add
-            qty = qty - add
           end
+          qty = qty - add
         end
       end
     end
@@ -1028,21 +1099,28 @@ end
 function ns:ListMaterials(list)
   local buyMode = ns:BuyMode(list)
   local need, order, missing = {}, {}, {}
+  -- Two Craft lines for one item are one amount to make: a craft that makes 2 covers one on
+  -- each (Codex review, December 7: each line was rounded up to a craft of its own).
+  local make, makeOrder = {}, {}
   for _, e in ipairs(list.items) do
     -- Materials for the whole amount, done or not (they show as done). Crate lists:
     -- only for what you're short of.
     if e.mode == "craft" and (buyMode or not ns:ItemDone(e, list)) then
-      local recipe = ns:RecipeFor(e.id)
-      if not recipe then
-        missing[#missing + 1] = e.id
-      else
-        local short = buyMode and (e.qty or 1) or math.max(0, (e.qty or 1) - ns:HaveCount(e.id))
-        local crafts = math.ceil(short / math.max(recipe.oq or 1, 1))
-        for _, r in ipairs(recipe.r) do
-          local mat, qty = r[1], r[2] or 1
-          if not need[mat] then need[mat] = 0; order[#order + 1] = mat end
-          need[mat] = need[mat] + crafts * qty
-        end
+      if not make[e.id] then make[e.id] = 0; makeOrder[#makeOrder + 1] = e.id end
+      make[e.id] = make[e.id] + (e.qty or 1)
+    end
+  end
+  for _, id in ipairs(makeOrder) do
+    local recipe = ns:RecipeFor(id)
+    if not recipe then
+      missing[#missing + 1] = id
+    else
+      local short = buyMode and make[id] or math.max(0, make[id] - ns:HaveCount(id))
+      local crafts = math.ceil(short / math.max(recipe.oq or 1, 1))
+      for _, r in ipairs(recipe.r) do
+        local mat, qty = r[1], r[2] or 1
+        if not need[mat] then need[mat] = 0; order[#order + 1] = mat end
+        need[mat] = need[mat] + crafts * qty
       end
     end
   end
@@ -1068,32 +1146,202 @@ end
 -- most-you'd-pay price and (if a number is set) fewer than you want, and the materials
 -- for Craft items that you're short of (not ones a vendor sells).
 -- Returns { { id, limit, want = how many more or nil, list = list name } }.
+-- One list's items and materials still to buy, before other lists' are taken out. An item it
+-- wants more than once (on a line of its own and as a material) is one target with tiers, the
+-- parts by price, lowest first, and want, all of them together (Codex review, December 7: each
+-- was checked alone against the same listing, and only the first was bought).
+local function oneTargetEach(parts)
+  local out, at = {}, {}
+  for _, p in ipairs(parts) do
+    local key = p.id .. "|" .. tostring(p.suffix or "")
+    local t = at[key]
+    if not t then
+      out[#out + 1] = p
+      at[key] = #out
+    else
+      local old = out[t]
+      if not old.tiers then
+        old = { id = p.id, suffix = p.suffix, list = p.list, want = old.want, tiers = { old } }
+        out[t] = old
+      end
+      -- In place by price; one at the same price goes after.
+      local i = #old.tiers + 1
+      while i > 1 and old.tiers[i - 1].limit > p.limit do i = i - 1 end
+      table.insert(old.tiers, i, p)
+      old.want = old.want + p.want
+      local top = old.tiers[#old.tiers]
+      old.limit, old.any = top.limit, top.any
+    end
+  end
+  return out
+end
+
+-- How many a target wants at this price: every part whose own price is that or more. (With Any
+-- price the number moves a little with the listings, so that one counts at any.)
+local function wantAt(t, limit)
+  if not limit then return t.want end
+  if not t.tiers then return (t.any or t.limit >= limit) and t.want or 0 end
+  local n = 0
+  for _, p in ipairs(t.tiers) do if p.limit >= limit then n = n + p.want end end
+  return n
+end
+
+-- What the queue goes for now: the lowest price with any listed, and as many as may be bought
+-- at it; once those are gone, the next price up for the parts that allow it.
+local function offerNow(t)
+  if not t.tiers then return t end
+  local pick = t.tiers[#t.tiers]
+  for _, p in ipairs(t.tiers) do
+    if (ns:CheapListings(t.id, p.limit) or 0) > 0 then pick = p; break end
+  end
+  t.limit, t.any, t.want = pick.limit, pick.any, wantAt(t, pick.limit)
+  return t
+end
+
+local function listTargets(list)
+  local out = {}
+  for _, e in ipairs(list.items) do
+    -- Up to (ItemLimit); "off" isn't bought.
+    local limit, how = ns:ItemLimit(list, e)
+    if e.mode ~= "craft" and limit and not ns:ItemDone(e, list) then
+      -- Without a Want number, just one, less what's been bought (crate lists: less
+      -- what you have).
+      local got = ns:BuyMode(list) and (e.bought or 0) or ns:HaveCount(e.id)
+      local want = math.max(0, ns:ListWant(e, how == "any") - got)
+      if want > 0 then
+        out[#out + 1] = { id = e.id, limit = limit, any = how == "any", want = want, list = list.name, suffix = e.suffix }
+      end
+    end
+  end
+  for _, m in ipairs((ns:ListMaterials(list))) do
+    if m.buy > 0 and (not m.vendor or m.vendorAH) and m.limit then
+      out[#out + 1] = { id = m.id, limit = m.limit, any = m.own == "any", want = m.buy, list = list.name }
+    end
+  end
+  return oneTargetEach(out)
+end
+
+---------------------------------------------------------------------------
+-- Buy as a set (Xobekk on Discord, December 4: a craft's list ended half bought, one
+-- material never came back under its price, and the gold sat in materials with nothing
+-- to make). A list with together set buys nothing until everything it still needs is
+-- listed at or under its price, in the numbers it needs, by the saved listings (no older
+-- than prices are trusted, Settings maxAgeHours). Then it buys the scarcest first, so if
+-- one has gone by the time the queue looks, little else has been bought. Someone can
+-- still buy the last ones first; the rest then waits again.
+---------------------------------------------------------------------------
+-- How many a set needs of a target: Want "any" counts as 1.
+local function setNeed(t)
+  if t.tiers then
+    local n = 0
+    for _, p in ipairs(t.tiers) do n = n + setNeed(p) end
+    return n
+  end
+  return t.want == math.huge and 1 or t.want
+end
+
+-- How many of a target's needs its listings cover (nil: not known) and how many times over.
+-- With parts at different prices each listing counts for one of them only.
+local function covered(t, count)
+  if not t.tiers then
+    local n = count(t)
+    return n, n and n / setNeed(t)
+  end
+  local got, need, spare = 0, 0, math.huge
+  for _, p in ipairs(t.tiers) do
+    local n = count(p)
+    if not n then return nil end
+    need = need + setNeed(p)
+    got = math.min(n, got + setNeed(p))
+    spare = math.min(spare, n / need)
+  end
+  return got, spare
+end
+
+-- The targets a set is short of: { { t = target, n = listed at or under its price, or
+-- nil if unknown } }, and the rest ordered scarcest first (listed over needed). count(t)
+-- returns how many are listed at or under t.limit, or nil if not known.
+function ns.SetShortfall(targets, count)
+  local short, spare = {}, {}
+  for _, t in ipairs(targets) do
+    local n, times = covered(t, count)
+    if not n or n < setNeed(t) then short[#short + 1] = { t = t, n = n }
+    else spare[t] = times end
+  end
+  if #short == 0 then
+    table.sort(targets, function(a, b)
+      if spare[a] ~= spare[b] then return spare[a] < spare[b] end
+      return a.id < b.id
+    end)
+  end
+  return short
+end
+
+-- Listed at or under a target's price, from the saved listings, or nil when they're
+-- unknown or too old to trust.
+local function listedUnder(t)
+  local rec = (ns.db.prices[ns.MarketKey()] or {})[t.id]
+  if not rec then return nil end
+  if t.suffix and ns.SuffixPrice then
+    local m, q, at = ns:SuffixPrice(t.id, t.suffix)
+    if not m or time() - (at or 0) > (ns.db.settings.maxAgeHours or 12) * 3600 then return nil end
+    return (m > 0 and m <= t.limit) and (q or 0) or 0
+  end
+  if time() - (rec.t or 0) > (ns.db.settings.maxAgeHours or 12) * 3600 then return nil end
+  return (ns:CheapListings(t.id, t.limit))
+end
+
+-- The shortfall in words: "Iron Bar (4 of 10 at your price), Coal (none at your
+-- price)", at most three, then "and 2 more".
+function ns.SetWaitingNames(short)
+  local parts = {}
+  for i, s in ipairs(short or {}) do
+    if i > 3 then
+      parts[#parts + 1] = ns.LocalizeText("and %d more"):format(#short - 3)
+      break
+    end
+    local how
+    if s.n == nil then how = ns.LocalizeText("not looked at lately")
+    elseif s.n == 0 then how = ns.LocalizeText("none at your price")
+    else how = ns.LocalizeText("%d of %d at your price"):format(s.n, setNeed(s.t)) end
+    parts[#parts + 1] = ("%s (%s)"):format(ns.ItemName(s.t.id), how)
+  end
+  return table.concat(parts, ", ")
+end
+
+-- What a set list is waiting for: the shortfall as above (empty when it's ready), or nil
+-- for a list that isn't bought as a set.
+function ns:ListSetShort(list)
+  if not (list and list.on and list.together) then return nil end
+  return ns.SetShortfall(listTargets(list), listedUnder)
+end
+
 function ns:ShoppingTargets()
-  local out, seen = {}, {}
+  local out, seen, heldSeen = {}, {}, {}
   for _, list in ipairs(data().lists) do
     -- Only lists ticked "Buy from this list in the Buy queue".
     if list.on then
-      for _, e in ipairs(list.items) do
-        -- Up to (ItemLimit); "off" isn't bought.
-        local limit, how = ns:ItemLimit(list, e)
-        if e.mode ~= "craft" and limit and not seen[e.id] and not ns:ItemDone(e, list) then
-          -- Without a Want number, just one, less what's been bought (crate lists: less
-          -- what you have).
-          local got = ns:BuyMode(list) and (e.bought or 0) or ns:HaveCount(e.id)
-          local want = math.max(0, ns:ListWant(e, how == "any") - got)
-          if want > 0 then
-            seen[e.id] = true
-            out[#out + 1] = { id = e.id, limit = limit, any = how == "any", want = want, list = list.name, suffix = e.suffix }
+      local targets = listTargets(list)
+      local short = list.together and ns.SetShortfall(targets, listedUnder)
+      local held = short and #short > 0
+      for _, t in ipairs(targets) do
+        if held then
+          -- Shown in the queue as waiting for the rest of the set, never bought.
+          if not seen[t.id] and not heldSeen[t.id] then
+            heldSeen[t.id] = true
+            t.held = short
+            out[#out + 1] = t
           end
-        end
-      end
-      for _, m in ipairs((ns:ListMaterials(list))) do
-        if m.buy > 0 and (not m.vendor or m.vendorAH) and m.limit and not seen[m.id] then
-          seen[m.id] = true
-          out[#out + 1] = { id = m.id, limit = m.limit, any = m.own == "any", want = m.buy, list = list.name }
+        elseif not seen[t.id] then
+          seen[t.id] = true
+          out[#out + 1] = offerNow(t)
         end
       end
     end
+  end
+  -- An item another list buys now isn't also shown as waiting.
+  for i = #out, 1, -1 do
+    if out[i].held and seen[out[i].id] then table.remove(out, i) end
   end
   return out
 end
@@ -1101,12 +1349,29 @@ end
 -- How many more of an item the lists you buy from still want, read from the lists
 -- themselves right now. The Buy queue checks this just before every purchase from a
 -- list and never buys more (owner's test, October 3: 601 Strange Dust bought for a list
--- whose Want showed 2).
-function ns:ListStillWanted(id)
+-- whose Want showed 2). An item whose set is still waiting: 0, and "set".
+-- limit: the price it would be bought at; a list that wants it at two prices only counts the
+-- parts that allow that one. Without it, all of them.
+function ns:ListStillWanted(id, limit)
   for _, t in ipairs(ns:ShoppingTargets()) do
-    if t.id == id then return t.want or 0 end
+    if t.id == id then
+      if t.held then return 0, "set" end
+      return wantAt(t, limit or (t.tiers and t.tiers[1].limit)) or 0
+    end
   end
   return 0
+end
+
+-- Nothing left at this price, but the list also wants some at a higher one and there are
+-- listings for that: the queue carries on with those.
+function ns:ListWantsHigher(id, limit)
+  if (ns:CheapListings(id, limit) or 0) > 0 then return false end
+  for _, t in ipairs(ns:ShoppingTargets()) do
+    if t.id == id then
+      return not t.held and t.tiers ~= nil and t.limit > limit and (ns:CheapListings(id, t.limit) or 0) > 0
+    end
+  end
+  return false
 end
 
 ---------------------------------------------------------------------------

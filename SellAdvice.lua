@@ -124,7 +124,7 @@ end
 -- Settings (12 hours), or another addon's current price (Auctionator, TSM). Worth to you
 -- may still use an older price; a suggestion to post shouldn't (Codex review of 3bb2be7).
 local function recentPrice(id)
-  local price, _, t = ns:GetPrice(id)
+  local price, _, t = ns:SeenPrice(id)
   if not price then return false end
   if t == nil then return true end
   return time() - t <= (ns.db.settings.maxAgeHours or 12) * 3600

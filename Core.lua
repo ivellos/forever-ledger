@@ -10,7 +10,7 @@ end
 ns.PREFIX = "|cffb9a2ffForever Ledger:|r"
 
 local DEFAULTS = {
-  schema = 13,
+  schema = 15,
   charRealm = {},   -- [full name] = the realm last read for that character, for when the game gives none (schema 11)
   ahPos = {},       -- [charKey] = { point, relativePoint, x, y }: where that character moved the auction house window (AHMove.lua, schema 13)
   profAliases = {}, -- [the game's name for a profession] = English key (Professions.lua, schema 10)
@@ -50,6 +50,7 @@ local DEFAULTS = {
   -- soldSnap = { t, market, items = { [itemID] = "price:count" } }: the last full scan's counts (Prices.lua), no default
   historyQty = {},    -- [marketKey][itemID] = "day:listed|..." most listed seen each day (last 30 days)
   historyHourly = {}, -- [marketKey][itemID] = "hour:cheapest:typical:listed|..." the last 7 days hour by hour (History.lua)
+  hourProfile = {},  -- [marketKey][itemID] = "hourOfDay:ratio:n|..." each hour of the day against its day's typical price (History.lua)
   autoLive = { days = {} }, -- the automatic session records counting now: { login = record, days = { [charKey] = record } } (Sessions.lua)
   autoSessions = {},  -- finished automatic records, each login (30 days) and each day (a year), like sessions (Sessions.lua)
   dungeons = {},      -- [dungeon name] = { runs, secs, coin, drops = { [itemID] = runs it dropped in } } (Dungeons.lua, archived November 14: kept, nothing adds to it)
@@ -61,7 +62,7 @@ local DEFAULTS = {
   shopping = { lists = {} }, -- shopping lists: { lists = { { name, on, items = { { id, max, qty } } } }, current } (ShoppingLists.lua)
   watchItems = {},   -- [itemID] = { max = copper or nil for the vendor price, t = added }: watched items (Watched.lua)
   groups = { user = {}, added = {}, removed = {}, rules = {}, saved = {}, nextId = 1 }, -- groups and rules, account-wide (Groups.lua: shapes there)
-  settings = { source = "auto", maxAgeHours = 12, tooltip = true, debug = false, watch = {}, ahCut = 5, margin = 10, actionSeconds = 3, skipChars = {}, minimap = true, minimapAngle = 200, dealSound = true, dealScreen = true, dealChat = true, sellGuard = true, watchResume = true, stackTwoClicks = false, sessionValue = "best", sessionAtLogin = false, saleSound = true, deRolls = true, keepGold = 0, postUndercut = 0, vendorItemsAH = false, undercutAlerts = true, undercutSound = true, updateNotice = true, priceHelper = true, soldSummary = true,
+  settings = { source = "auto", maxAgeHours = 12, tooltip = true, debug = false, watch = {}, ahCut = 5, margin = 10, actionSeconds = 3, skipChars = {}, minimap = true, minimapAngle = 200, dealSound = true, dealScreen = true, dealChat = true, sellGuard = true, watchResume = true, stackTwoClicks = false, sessionValue = "best", sessionAtLogin = false, craftPanel = true, craftRows = true, craftReagents = true, craftSort = "best", craftCookBonus = 0, saleSound = true, deRolls = true, keepGold = 0, postUndercut = 0, postHours = 24, chainUsualCap = true, startPrices = true, adChannel = "trade", vendorItemsAH = false, undercutAlerts = true, undercutSound = true, updateNotice = true, priceHelper = true, soldSummary = true,
     dealUsualPct = 20, dealWindow = "all", dealVendorPct = 10, dealVendorMin = 0, dealHistory = "auto", dealUsualMin = 1000, dealShowThin = false, dealsSort = {}, window = {}, ahHighlight = true, ahTabs = true, ahMove = true, dashboard = {}, ledger = {}, goldMaking = {}, writs = {}, crateTab = {}, quickDE = true, quickDEKey = "ctrlalt", deFinder = {}, crates = true, recipes = {}, openFlips = true, customers = true, customerSound = true, customerWindow = true, customerChat = false,
     svcCrafting = true, svcFood = true, svcPortal = true, svcSummon = true, svcLockpick = true,
     -- Buy queue (BuyQueue.lua): what goes in it, scroll anywhere to buy, the side panel's tab.
@@ -462,6 +463,10 @@ local function combinePeriods(a, b, kind)
           keys[#keys + 1] = key
         elseif kind == "day" then
           have[2], have[3] = math.min(have[2] or f[2], f[2] or have[2]), math.max(have[3] or 0, f[3] or 0)
+        elseif kind == "profile" then
+          local hn, fn = have[3] or 0, f[3] or 0
+          if hn + fn > 0 then have[2] = ((have[2] or 0) * hn + (f[2] or 0) * fn) / (hn + fn) end
+          have[3] = math.min(hn + fn, 60)
         elseif kind == "hour" then
           -- Which came later in the hour isn't known: the typical price of the one that saw
           -- more listed (the same count: the lower), so either order gives the same row.
@@ -511,6 +516,7 @@ local function addUp(into, from)
 end
 OWN_MERGE.money = "sum"
 OWN_MERGE.historyHourly = "hour"   -- (Codex review, November 24: not the version-day layout)
+OWN_MERGE.hourProfile = "profile"   -- ("hourOfDay:ratio:n": the two averages weighed by their days)
 
 -- Renames keys (newKey) and string values (newValue) everywhere in t; two records that end
 -- up under one key are combined. kind: inside a table with its own way of combining (OWN_MERGE).
@@ -984,6 +990,48 @@ function ns.NoteFrame(elapsed, ours, top, topMs, tipItem, others, part, partMs)
 end
 
 local frameItems = 0   -- (item details that arrived since the last frame: GET_ITEM_INFO_RECEIVED)
+-- Our own frames over 100 ms by the game's count, with the most timed work in a frame around
+-- then (Frank's AH13, December 7: 135 of them, and nothing timed over 70 ms). The game's count
+-- may include what came before the reload, so counting starts from what it was then.
+local overStart, overLast, ownSlow = nil, nil, {}
+local secOurs, secTop, prevOurs, prevTop = 0, nil, 0, nil
+-- Work from before a reset or during a loading screen isn't what made a later frame slow
+-- (Codex review, December 7).
+local function clearSlowTimes()
+  secOurs, secTop, prevOurs, prevTop = 0, nil, 0, nil
+  frameOurs, frameTop, frameTopMs = 0, nil, 0
+end
+function ns.NoteOver(counts)
+  if not counts then return end
+  overStart = overStart or counts
+  local d = overLast and (counts[ADDON] or 0) - (overLast[ADDON] or 0) or 0
+  if d > 0 then
+    local ms, what = secOurs, secTop
+    if prevOurs > ms then ms, what = prevOurs, prevTop end
+    ownSlow[#ownSlow + 1] = { t = time(), n = d, ms = ms, what = what }
+    if #ownSlow > 8 then table.remove(ownSlow, 1) end
+  end
+  overLast = counts
+  prevOurs, prevTop, secOurs, secTop = secOurs, secTop, 0, nil
+end
+function ns.OverLines(counts)
+  local lines, out = {}, {}
+  for i, r in ipairs(ns.SlowSince(overStart, counts)) do
+    if i <= 5 then out[i] = ("%s %d"):format(r.name, r.n) end
+  end
+  local before = overStart and overStart[ADDON] or 0
+  lines[1] = "  Addons with the most frames over 100 ms since the reload (or /fl perf reset): "
+    .. (#out > 0 and table.concat(out, ", ") or "none") .. (before > 0 and ("; Forever Ledger %d before that"):format(before) or "")
+  for _, e in ipairs(ownSlow) do
+    lines[#lines + 1] = ("    %s: Forever Ledger %d; most timed work in one frame then %.0f ms%s"):format(
+      date("%H:%M:%S", e.t), e.n, e.ms, e.what and (" (" .. e.what .. ")") or "")
+  end
+  return lines
+end
+function ns.ResetOver(counts)
+  overStart, overLast, ownSlow = counts, counts, {}
+  clearSlowTimes()
+end
 local overBase, overOld   -- (each addon's count of frames over 100 ms: a second ago at most, and the one before)
 local watch = CreateFrame("Frame")
 local lastTick   -- (our own clock at the last OnUpdate)
@@ -1026,6 +1074,7 @@ watch:SetScript("OnUpdate", function(_, elapsed)
       end)
     end
   end
+  if not loading and frameOurs > secOurs then secOurs, secTop = frameOurs, frameTop end
   frameOurs, frameTop, frameTopMs = 0, nil, 0
   framePart, framePartMs, frameTipItem = nil, 0, nil
   frameItems = 0
@@ -1034,7 +1083,9 @@ end)
 -- Every second: each addon's count of frames over 100 ms, for the freeze above.
 if C_AddOnProfiler and C_Timer and C_Timer.NewTicker then
   C_Timer.NewTicker(1, function()
-    if not loading then overOld, overBase = overBase, profilerAll("CountTimeOver100Ms") end
+    if loading then overLast = nil; return end   -- (a loading screen's slow frames aren't ours to explain)
+    overOld, overBase = overBase, profilerAll("CountTimeOver100Ms")
+    ns.NoteOver(overBase)
   end)
 end
 watch:RegisterEvent("LOADING_SCREEN_ENABLED")
@@ -1048,7 +1099,11 @@ watch:SetScript("OnEvent", function(_, event)
     -- (A few seconds more: the first frames after a loading screen are slow for everyone.
     -- Not if another loading screen began meanwhile.)
     local seq = loadingSeq
-    C_Timer.After(5, function() if seq == loadingSeq then loading = false end end)
+    C_Timer.After(5, function()
+      if seq ~= loadingSeq then return end
+      loading = false
+      clearSlowTimes()
+    end)
   else
     loading = true
   end
@@ -1177,12 +1232,10 @@ function ns.FreezeLines(n)
       lines[#lines + 1] = "    " .. table.concat(parts, " ")
     end
   end
-  local over = profilerTop("CountTimeOver100Ms", 5)
-  if over and #over > 0 then
-    local out = {}
-    for i, r in ipairs(over) do out[i] = ("%s %d"):format(r.name, r.v) end
-    lines[#lines + 1] = "  Addons with the most frames over 100 ms this session: " .. table.concat(out, ", ")
-  elseif not over then
+  local over = profilerAll("CountTimeOver100Ms")
+  if over then
+    for _, line in ipairs(ns.OverLines(over)) do lines[#lines + 1] = line end
+  else
     lines[#lines + 1] = "  (This game client has no addon profiler, so other addons can't be named; Forever Ledger's share still shows.)"
   end
   return lines
@@ -1192,6 +1245,7 @@ function ns:PrintPerf(reset)
   if reset then
     ns.perf, ns.perfSince, ns.perfDetail = {}, GetTime(), {}
     if ns.db then ns.db.freezeLog = nil end
+    ns.ResetOver(profilerAll("CountTimeOver100Ms"))
     print(ns.PREFIX, "Timing and freezes reset. Play until it happens again, then /fl perf.")
     return
   end
@@ -1430,6 +1484,31 @@ ns:On("ADDON_LOADED", function(name)
     ForeverLedgerDB.ahPos = ForeverLedgerDB.ahPos or {}
     ForeverLedgerDB.schema = 13
   end
+  -- Schema 14 (November 29): hourProfile, each item's prices by hour of the day, from the
+  -- hours that leave the week (History.lua). Starts empty.
+  if ForeverLedgerDB.schema < 14 then
+    ForeverLedgerDB.hourProfile = ForeverLedgerDB.hourProfile or {}
+    ForeverLedgerDB.schema = 14
+  end
+  -- Schema 15 (December 8): writs' coin pouches pay about twice as much since a hotfix, so
+  -- what they paid before moves to pouch.old and new ones are counted from zero (Writs.lua).
+  if ForeverLedgerDB.schema < 15 then
+    for _, p in pairs(type(ForeverLedgerDB.pouches) == "table" and ForeverLedgerDB.pouches or {}) do
+      if type(p) == "table" and p.from ~= "crate" and (p.n or 0) > 0 then
+        p.old = { n = p.n, sum = p.sum, lo = p.lo, hi = p.hi }
+        p.n, p.sum, p.lo, p.hi = 0, 0, nil, nil
+      end
+    end
+    ForeverLedgerDB.schema = 15
+  end
+  -- Tooltip size (November 29): "compact" became the normal short tooltip ("full"), and
+  -- "all" is new. Every load, as a profile can be imported with the old value.
+  for _, t in ipairs({ ForeverLedgerDB.settings or {}, ForeverLedgerDB.settingsAccount or {} }) do
+    if t.tipMode == "compact" then t.tipMode = "full" end
+  end
+  for _, p in pairs(type(ForeverLedgerDB.profiles) == "table" and ForeverLedgerDB.profiles or {}) do
+    if type(p) == "table" and p.tipMode == "compact" then p.tipMode = "full" end
+  end
   -- Settings per character (below): while a character used its own, the shared settings
   -- were also kept under settingsAccount. If the game ever saved the stand-in instead of
   -- the real table, this brings them back.
@@ -1457,7 +1536,7 @@ end)
 ---------------------------------------------------------------------------
 -- Export / import (plain-text format, no code execution)
 ---------------------------------------------------------------------------
-local function ser(v, out)
+local function ser(v, out, sliced)
   local t = type(v)
   if t == "number" then
     out[#out + 1] = "n" .. tostring(v) .. ";"
@@ -1468,10 +1547,11 @@ local function ser(v, out)
   elseif t == "table" then
     out[#out + 1] = "{"
     for k, val in pairs(v) do
+      if sliced then ns.MaybeYield() end
       local kt = type(k)
       if (kt == "string" or kt == "number") and type(val) ~= "function" then
-        ser(k, out)
-        ser(val, out)
+        ser(k, out, sliced)
+        ser(val, out, sliced)
       end
     end
     out[#out + 1] = "}"
@@ -1507,9 +1587,11 @@ local function des(s, i)
   error("Import text is damaged near character " .. i .. ".")
 end
 
-function ns.Serialize(v)
+-- sliced: v is a table of the caller's own (nothing else changes it), so inside a sliced
+-- run the walk may give frames back (Sync.lua's prices after a hello).
+function ns.Serialize(v, sliced)
   local out = { "FL1:" }
-  ser(v, out)
+  ser(v, out, sliced)
   return table.concat(out)
 end
 
@@ -1679,6 +1761,8 @@ function ns:MergeData(data, via)
   elseif (nPrices > 0 or nVendor > 0) and ns.InvalidateValues then ns:InvalidateValues() end
   -- A partner's or an import's professions under a translated name (Codex review, November 19).
   if nChars > 0 and ns.NormalizeProfessions then ns.NormalizeProfessions(db) end
+  -- Recipes from before a hotfix, from a partner whose addon is older (RecipeCheck.lua).
+  if nChars > 0 and ns.FixSavedRecipes then ns:FixSavedRecipes(db) end
   return nChars, nPrices, nVendor, nBags, nBooks
 end
 
@@ -1747,6 +1831,8 @@ function ns:ApiReport()
     "C_AuctionHouse.CancelAuction", "TakeInboxMoney", "AutoLootMailItem", "RepairAllItems",
     "BuyMerchantItem", "GetMerchantItemID", "GetNumBuybackItems", "GetBuybackItemInfo", "GetBuybackItemLink", "BuybackItem", "C_Container.UseContainerItem", "C_Container.GetContainerItemInfo",
     "C_TradeSkillUI.CraftRecipe", "C_TradeSkillUI.OpenTradeSkill", "LOOT_ITEM_CREATED_SELF",
+    -- Crafting profits in the profession window (CraftPanel.lua).
+    "C_TradeSkillUI.OpenRecipe", "C_TradeSkillUI.SetShowUnlearned", "ScrollUtil.AddInitializedFrameCallback",
     "GetNumLootItems", "GetLootSlotInfo", "GetLootSlotLink", "GetLootSourceInfo", "C_Container.GetContainerNumSlots",
     "GetNumTrainerServices", "GetTrainerServiceInfo", "GetTrainerServiceSkillReq", "GetTrainerServiceCost",
     "C_Map.GetBestMapForUnit", "C_Map.SetUserWaypoint",
@@ -1755,7 +1841,7 @@ function ns:ApiReport()
     -- Writs learned in game (Writs.lua): the quest's amount, the customer, the reputation.
     "C_QuestLog.GetQuestObjectives", "C_QuestLog.IsOnQuest", "GetQuestID", "C_Map.GetMapInfo",
     "C_Reputation.GetNumFactions", "C_Reputation.GetFactionDataByIndex", "GetFactionInfo", "FACTION_STANDING_INCREASED",
-    "C_ChatInfo.SendAddonMessage", "C_ChatInfo.RegisterAddonMessagePrefix", "ChatFrame_AddMessageEventFilter",
+    "C_ChatInfo.SendAddonMessage", "C_ChatInfo.RegisterAddonMessagePrefix", "ChatFrame_AddMessageEventFilter", "ChatFrame_RemoveMessageEventFilter",
     "C_AuctionHouse.PostItem", "C_AuctionHouse.PostCommodity", "C_AuctionHouse.ConfirmCommoditiesPurchase",
     -- Buy queue (BuyQueue.lua): buying needs these, each from a click or a mouse wheel tick.
     "C_AuctionHouse.StartCommoditiesPurchase", "C_AuctionHouse.CancelCommoditiesPurchase", "C_AuctionHouse.PlaceBid",
@@ -1786,7 +1872,7 @@ function ns:ApiReport()
   for _, path in ipairs(checks) do
     print(("  %s %s"):format(has(path) and "|cff7fd39cyes|r" or "|cffee8597no|r ", path))
   end
-  print("  Market: " .. ns.MarketKey())
+  print("  Market: " .. (ns.MarketKey():gsub("|", "||"))) -- "|H" (Horde) would start a link
   print(("  %s GLOBAL_MOUSE_DOWN event (Buy queue panel comes to the front)"):format(
     ns:EventKnown("GLOBAL_MOUSE_DOWN") and "|cff7fd39cyes|r" or "|cffee8597no|r "))
   for _, event in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do
@@ -1801,6 +1887,8 @@ function ns:ApiReport()
   end
   try("Realm", function() return GetRealmName(), GetNormalizedRealmName and GetNormalizedRealmName() end)
   try("Realm ID", function() return GetRealmID and GetRealmID() end)
+  try("Region", function() return GetCurrentRegion and GetCurrentRegion(), GetCurrentRegionName and GetCurrentRegionName() end)
+  try("Starting prices", function() return ns.BaselineReport and ns.BaselineReport() or "not loaded" end)
   try("Hidden from addons", function()
     local skipped = {}
     for event, n in pairs(ns.secretSkipped) do skipped[#skipped + 1] = ("%s %d"):format(event, n) end
@@ -1812,6 +1900,42 @@ function ns:ApiReport()
   try("PvP server", function() return C_PvP and C_PvP.IsWarModeDesired and C_PvP.IsWarModeDesired(), IsPVPTimerRunning and IsPVPTimerRunning() end)
   try("Server type", function() return GetCVar and GetCVar("realmName"), GetCVar and GetCVar("portal") end)
   try("Riding", function() return ns.RidingReport and ns:RidingReport() end)
+  try("Recipes checked", function() return ns.RecipeCheckReport and ns.RecipeCheckReport() or "not loaded" end)
+  try("Writs done", function() return ns.WritsDoneReport and ns.WritsDoneReport() or "not loaded" end)
+  try("Profession window", function() return ns.CraftPanelReport and ns.CraftPanelReport() or "not loaded" end)
+  -- Legacy perks (Master Chef, Bartering, Working Overtime; Frank, December 2): how the game
+  -- shows them to addons, to read each character's ranks instead of typing them in.
+  try("Legacy names", function()
+    local found = {}
+    for k, v in pairs(_G) do
+      if type(k) == "string" and (k:find("Legacy") or k:find("LEGACY")) and #found < 25 then
+        if type(v) == "table" and k:find("^C_") then
+          local fns = {}
+          for fk, fv in pairs(v) do if type(fv) == "function" then fns[#fns + 1] = fk end end
+          table.sort(fns)
+          found[#found + 1] = k .. "{" .. table.concat(fns, " ") .. "}"
+        else
+          found[#found + 1] = k .. ":" .. type(v)
+        end
+      end
+    end
+    table.sort(found)
+    return #found > 0 and table.concat(found, ", ") or "none"
+  end)
+  try("Legacy ranks", function() return ns.CraftLegacyReport and ns.CraftLegacyReport() or "not loaded" end)
+  try("Legacy spells", function()
+    local out = {}
+    local getName = C_Spell and C_Spell.GetSpellName or GetSpellInfo
+    for id = 1225440, 1225480 do
+      local name = getName and getName(id)
+      if name then
+        local known = (IsPlayerSpell and IsPlayerSpell(id)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(id))
+        local desc = known and C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)
+        out[#out + 1] = ("%d %s%s"):format(id, name, known and (" (known" .. (desc and desc ~= "" and (": " .. desc) or "") .. ")") or "")
+      end
+    end
+    return #out > 0 and table.concat(out, ", ") or "none in 1225440-1225480"
+  end)
   -- Blizzard's tab art, for icon tabs on the window's right edge like the spellbook's
   -- (owner, October 7): which templates, files and atlases this client has.
   try("Tab art", function()

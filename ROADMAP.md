@@ -26,7 +26,8 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 - **Your auctions**: in the addon since 0.12.0 (undercut alerts, Cancel next undercut, sold and gold on the way), and what sold while you were away since 0.14.0.
 - **Vendor or auction house?**: in the addon since 0.24.0 as the sell suggestion in your bags' tooltips (keep, vendor, auction house, or disenchant). Next: the same on the Sell tab for everything in your bags at once, with a one-click list to vendor the rest.
 - **Deals per stat version**: judge "of the Monkey" against other Monkey versions, not the item as a whole.
-- **Which recipes are worth buying**: a recipe's cost (gold or Merchant's Favor) against its profit per craft and how often you'd make it.
+- **Which recipes are worth buying**: in the addon since 0.31.0 in recipe tooltips (who knows it, who can learn it, the profit per craft and after how many crafts it pays for itself). Next: recipes bought with Merchant's Favor, and how often you'd make it.
+- **Best times to buy and sell**: from the hour-by-hour prices, which hours and days an item is usually cheapest and dearest, and which way its price is heading. Collecting the data since 0.31.0; shown once there are a few weeks of it.
 - **Price gaps**: materials whose cheapest few listings sit far below the next price, to buy and relist just under it, in their own view in the Buy window.
 - **Sell chance**: how likely an item is to sell rather than expire, worked out from your own scans (no app or account), and your own sale rate: of what you posted in the last week, how much sold, expired or was cancelled.
 - **Market movers**: items whose price jumped or crashed since the last patch.
@@ -52,6 +53,7 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 
 ## Professions
 
+- **Crafting profits in the profession window**: in the addon since 0.32.0 (each recipe's profit per craft in the game's list, and a panel beside it with the materials bought or made, what a skill point costs and the most profitable recipes, learned or not). Next: more polish from players' feedback.
 - **Craftsman's Writs**: in the addon since 0.27.0 (every order, the cheapest way to fill it and the cost per reputation, with a shopping list). Next: the orders read from the game's own data instead of player guides.
 - **Enchant ratings**: which enchants are worth making and selling.
 - **Trainers**: pin the nearest trainer of the tier you need.

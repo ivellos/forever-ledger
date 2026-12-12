@@ -18,6 +18,8 @@ Prices.lua
 Sweep.lua
 Quiet.lua
 History.lua
+BaselineData.lua
+Baseline.lua
 Inventory.lua
 Professions.lua
 RecipeBook.lua
@@ -36,6 +38,8 @@ Crates.lua
 ClassicRecipes.lua
 ClassicCrafts.lua
 ForeverCrafts.lua
+ForeverHotfixes.lua
+RecipeCheck.lua
 ClassicItems.lua
 QuestItems.lua
 RecipesTab.lua
@@ -67,5 +71,6 @@ WritsData.lua
 Writs.lua
 QuickDisenchant.lua
 PriceWindow.lua
+CraftPanel.lua
 API.lua
 Probe.lua

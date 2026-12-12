@@ -89,7 +89,7 @@ end
 -- the Minor Wizard Oil shuffle, owner's test September 30.)
 local function buyInfo(id, market)
   local vendor = ns:GetVendorBuyPrice(id)
-  local ah = ns:GetPrice(id)
+  local ah = ns:SeenPrice(id)
   if vendor and (not ah or vendor <= ah) then return vendor, nil end
   return ah, market[id] and market[id].q
 end
@@ -175,6 +175,7 @@ function ns:VendorFlip(id)
   -- vendors buy it?), which over every listed item took up to 210 ms (/fl perf, October 3).
   local raw = select(11, ns.GetItemInfo(id)) or ns.db.vendorSell[id]
   if raw and raw <= rec.m then return end
+  ns.CheckSell(id)   -- (the game's price now: a hotfix can have changed it since)
   local sell = ns:GetSellPrice(id)
   if not (sell and sell > rec.m) or ns:GetVendorBuyPrice(id) then return end
   local maxBuy = ns:VendorFlipLimit(sell)
@@ -868,6 +869,9 @@ function ns:DealUsualPrice(id)
   end
   local usual, points = ns:UsualPrice(id, s.dealWindow)
   if usual and points >= MIN_POINTS then return usual, "ledger" end
+  -- Not enough days of our own yet: the bundled starting price (Baseline.lua, issue #53).
+  local start = ns.BaselinePrice and ns:BaselinePrice(id)
+  if start then return start, "starting" end
 end
 
 -- The current rules in words, for messages.
@@ -930,6 +934,7 @@ local function judgeUsual(id, rec)
   -- Quick out: ref is never above the typical price, so if this fails, all would.
   if rec.m > usual * (1 - pct) then return end
   local stats = ns:PriceStats(id, s.dealWindow)
+  if basis == "starting" then stats = ns:BaselineStats(id) end
   local ref = usual
   if stats and stats.low and stats.low < ref then ref = stats.low end
   local limit = ref * (1 - pct)
@@ -962,7 +967,10 @@ local function judgeUsual(id, rec)
   local level, spread = "fair", nil
   if stats and stats.q1 and stats.q1 > 0 then spread = stats.q3 / stats.q1 end
   d.spread = spread
-  if basis == "ledger" or stats then
+  if basis == "starting" then
+    -- Every player's listings over two weeks, not this player's scans: never better than fair.
+    d.warnings[#d.warnings + 1] = "Usual price from Forever Ledger's starting prices: your own scans take over after a few days."
+  elseif basis == "ledger" or stats then
     local points = stats and stats.points or 0
     if points >= DEAL_GOOD_DAYS and spread and spread <= STEADY then level = "good"
     elseif points >= DEAL_MIN_DAYS and spread and spread <= JUMPY then level = "fair"
@@ -1032,7 +1040,7 @@ local function freshJudged()
   local s = ns.db.settings
   local sig = table.concat({ ns.MarketKey(), ns.LocalDay and ns.LocalDay() or 0, tostring(s.dealUsualPct),
     tostring(s.dealWindow), tostring(s.dealUsualMin), tostring(s.ahCut), tostring(s.dealHistory),
-    tostring(s.source), tostring(ns.depositRevision or 0),
+    tostring(s.source), tostring(s.startPrices), tostring(ns.depositRevision or 0),
     tostring(math.floor(GetTime() / 30)) }, "|")
   if sig ~= judgedSig then judged, judgedSig = {}, sig end
 end
@@ -1058,7 +1066,9 @@ function ns:FindDeals(maxAge)
     if price and not rec.none and now - (rec.t or 0) <= (maxAge or DEAL_RECENT) then
       -- Quick look at the vendor price before the full check, which reads the tooltip.
       local raw = select(11, ns.GetItemInfo(id)) or ns.db.vendorSell[id]
-      local sell = (raw == nil or raw > price) and ns:GetSellPrice(id)
+      local maybe = raw == nil or raw > price
+      if maybe then ns.CheckSell(id) end
+      local sell = maybe and ns:GetSellPrice(id)
       if sell and sell > price then
         local profit = sell - price
         if profit / sell >= vendorPct and profit >= vendorMin then
@@ -1107,7 +1117,11 @@ function ns:DealExplain(d)
   if d.basis == "TSM" then
     pair("TSM price", ns.Money(d.typical))
   end
-  if st then
+  if st and st.starting then
+    pair("Typical price", ns.Money(st.usual))
+    pair("Based on", ("starting prices, %d %s of every player's listings"):format(st.points, st.points == 1 and "day" or "days"))
+    if st.listed then pair("Listed each day", tostring(st.listed)) end
+  elseif st then
     pair("Typical price", ns.Money(st.usual))
     pair("Based on", ("%d %s of your scans"):format(st.points, st.points == 1 and "day" or "days"))
     if st.points >= 4 and st.q1 ~= st.q3 then pair("Typical, most days", ns.Money(st.q1) .. " to " .. ns.Money(st.q3)) end

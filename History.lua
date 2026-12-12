@@ -807,7 +807,8 @@ local function onMoney()
       addLog(ns.db.purchases, { t = now, c = who, id = id, q = (h and h.qty) or 1, a = amount })
       logged = true
       -- It comes by mail: shopping lists count it as had until it's taken (ShoppingLists.lua).
-      if ns.NoteBoughtToMail then ns:NoteBoughtToMail(id, (h and h.qty) or 1) end
+      local qty = (h and h.qty) or 1
+      if ns.NoteBoughtToMail then ns:NoteBoughtToMail(id, qty, math.ceil(amount / math.max(qty, 1))) end
       -- Gear: the addon doesn't save prices from gear pages (one page shows one stat
       -- version), so take the bought one off the saved listings instead. Otherwise a
       -- gear flip stays on Vendor flips until the next full scan (owner's test, October 1:
@@ -1030,6 +1031,39 @@ local function dropOld(s, cutoff, onDrop)
   return s
 end
 
+-- Where a history string's last entry starts. Looked for near the end only: a week of hours
+-- was searched from the front several times an item, 7,000 items a full scan (4 seconds of
+-- saving in Frank's /fl perf, December 7).
+local LAST_WITHIN = 100
+local function lastAt(s)
+  local from = math.max(#s - LAST_WITHIN, 0)
+  local at = s:sub(from + 1):match(".*|()")
+  if at then return from + at end
+  return from > 0 and s:match(".*|()") or 1
+end
+-- The string with `entry` at its end, in place of the last one (at = where that starts) or
+-- after it (at = nil), without the entries at the front whose first number is <= cutoff
+-- (each handed to onDrop). Made in one go, not a copy of the whole string per step
+-- (97 MB of leftovers from saving that scan).
+local function putLast(s, at, entry, cutoff, onDrop)
+  local stop = at and at - 1 or #s   -- (what stays ends here; with its "|" when replacing)
+  local start = 1
+  while start <= stop do
+    local first = s:match("^(%d+):", start)
+    if not first or tonumber(first) > cutoff then break end
+    if onDrop then
+      local a, b = s:match("^%d+:(%d+):(%d+)", start)
+      if not a then break end
+      onDrop(tonumber(first), tonumber(a), tonumber(b))
+    end
+    start = (s:find("|", start, true) or stop) + 1
+  end
+  if start > stop then return entry end
+  if start > 1 or at then s = s:sub(start, stop) end
+  return at and s .. entry or s .. "|" .. entry
+end
+ns._historyTest.lastAt, ns._historyTest.putLast = lastAt, putLast
+
 -- A finished day adds to the all-time figures.
 -- (ns.ReadAllTime, Core.lua, also reads a value an earlier realm move joined: gold audit G9.)
 local function addAllTime(id, cheapest, typical, key)
@@ -1060,16 +1094,10 @@ end
 local function recordListed(id, d, listed, key)
   local qty = marketTable("historyQty", key)
   local s = qty[id] or ""
-  local lastDay, lastQ = s:match("(%d+):(%d+)$")
-  if tonumber(lastDay) == d then
-    listed = math.max(listed, tonumber(lastQ))
-    s = s:gsub("[^|]*$", "")
-  elseif s ~= "" then
-    s = s .. "|"
-  end
-  s = s .. ("%.0f:%.0f"):format(d, listed)
-  while s:find("|", 1, true) and tonumber(s:match("^(%d+)")) <= d - COUNT_DAYS do s = s:gsub("^[^|]*|", "") end
-  qty[id] = s
+  local at = lastAt(s)
+  local lastDay, lastQ = s:match("^(%d+):(%d+)$", at)
+  if tonumber(lastDay) == d then listed = math.max(listed, tonumber(lastQ)) else at = nil end
+  qty[id] = putLast(s, at, ("%.0f:%.0f"):format(d, listed), d - COUNT_DAYS)
 end
 
 -- Hour by hour for the last week (Frank, November 24: a day's graph hour by hour, and a
@@ -1078,20 +1106,57 @@ end
 -- typical and the most listed. Older hours are dropped: the days keep them.
 local HOURLY_PRICE_HOURS = 7 * 24
 ns.HOURLY_PRICE_HOURS = HOURLY_PRICE_HOURS
+
+-- Hour of the day (Frank, November 29: "find trends ... best to sell and best to buy
+-- times"): when an hour leaves the week, how its cheapest compared with that day's typical
+-- price goes into the item's average for that hour of the day, local time:
+-- hourProfile[market][id] = "hourOfDay:ratio:n|...", ratio in thousandths (950 = 5% under
+-- the day's typical), n = days counted, capped so the newest weeks weigh most. Kept for
+-- good: at most 24 short entries an item. Nothing shows it yet: it needs weeks first.
+local PROFILE_CAP = 60
+local PROFILE_LO, PROFILE_HI = 200, 5000   -- (a ratio outside these is a stray listing)
+local function foldHour(id, h, cheapest, key)
+  local s = marketTable("history", key)[id]
+  if type(s) ~= "string" or not cheapest then return end
+  local t = h * 3600 + 1800
+  local day = tostring(ns.LocalDay(t))
+  local typical = tonumber(s:match("^" .. day .. ":%d+:(%d+)") or s:match("|" .. day .. ":%d+:(%d+)"))
+  if not typical or typical <= 0 then return end
+  local ratio = math.floor(cheapest / typical * 1000 + 0.5)
+  if ratio < PROFILE_LO or ratio > PROFILE_HI then return end
+  local hod = tonumber(date("%H", t))
+  local profile = marketTable("hourProfile", key)
+  local out, placed = {}, false
+  for e in (profile[id] or ""):gmatch("[^|]+") do
+    local eh, er, en = e:match("^(%d+):(%d+):(%d+)$")
+    eh, er, en = tonumber(eh), tonumber(er), tonumber(en)
+    if eh == hod then
+      e = ("%d:%.0f:%d"):format(hod, (er * en + ratio) / (en + 1), math.min(en + 1, PROFILE_CAP))
+      placed = true
+    elseif eh and eh > hod and not placed then
+      out[#out + 1] = ("%d:%d:1"):format(hod, ratio)
+      placed = true
+    end
+    out[#out + 1] = e
+  end
+  if not placed then out[#out + 1] = ("%d:%d:1"):format(hod, ratio) end
+  profile[id] = table.concat(out, "|")
+end
+ns.FoldHour = foldHour   -- (tests)
 local function recordHour(id, cheapest, typical, listed, key)
   local hourly = marketTable("historyHourly", key)
   local h = thisHour()
   local s = hourly[id] or ""
-  local lastH, lastMin, _, lastQ = s:match("(%d+):(%d+):(%d+):(%d+)$")
+  local at = lastAt(s)
+  local lastH, lastMin, _, lastQ = s:match("^(%d+):(%d+):(%d+):(%d+)$", at)
   if tonumber(lastH) == h then
     cheapest = math.min(cheapest, tonumber(lastMin))
     listed = math.max(listed or 0, tonumber(lastQ))
-    s = s:gsub("[^|]*$", "")
-  elseif s ~= "" then
-    s = s .. "|"
+  else
+    at = nil
   end
-  s = s .. ("%.0f:%.0f:%.0f:%.0f"):format(h, cheapest, typical, listed or 0)
-  hourly[id] = dropOld(s, h - HOURLY_PRICE_HOURS)
+  hourly[id] = putLast(s, at, ("%.0f:%.0f:%.0f:%.0f"):format(h, cheapest, typical, listed or 0),
+    h - HOURLY_PRICE_HOURS, function(old, m) foldHour(id, old, m, key) end)
 end
 
 -- key: the market (nil = the one you're at): prices from a sync partner name theirs.
@@ -1103,18 +1168,18 @@ function ns:RecordPriceHistory(id, cheapest, typical, listed, key)
   local d = today()
   if listed then recordListed(id, d, listed, key) end
   local s = hist[id] or ""
-  local lastDay, lastMin, lastTyp = s:match("(%d+):(%d+):(%d+)$")
+  local at = lastAt(s)
+  local lastDay, lastMin, lastTyp = s:match("^(%d+):(%d+):(%d+)$", at)
   lastDay = tonumber(lastDay)
   if lastDay == d then
     cheapest = math.min(cheapest, tonumber(lastMin))
-    s = s:gsub("[^|]*$", "")
   else
     -- The previous day is finished.
     if lastDay then addAllTime(id, tonumber(lastMin), tonumber(lastTyp), key) end
-    if s ~= "" then s = s .. "|" end
+    at = nil
   end
-  s = s .. ("%.0f:%.0f:%.0f"):format(d, cheapest, typical)
-  hist[id] = dropOld(s, d - KEEP_DAYS, function(day, m, a) addWeek(id, day, m, a, key) end)
+  hist[id] = putLast(s, at, ("%.0f:%.0f:%.0f"):format(d, cheapest, typical), d - KEEP_DAYS,
+    function(day, m, a) addWeek(id, day, m, a, key) end)
 end
 
 -- A sync partner's prices from today go into history a few milliseconds a frame
@@ -1252,16 +1317,21 @@ function ns:PackHistoryDay(market, day)
   local hist = (ns.db.history or {})[market] or {}
   local qty = (ns.db.historyQty or {})[market] or {}
   local found, ids = {}, {}
-  for id, s in pairs(hist) do
+  -- (Inside a sliced run it gives frames back: Codex review of ec590a2, a whole hour or day
+  -- took about 65 ms in one frame. Walked from a list of the keys, sorted in slices.)
+  for _, id in ipairs(ns.KeysOf(hist)) do
+    if ns.MaybeYield then ns.MaybeYield() end
+    local s = hist[id]
     if type(id) == "number" and type(s) == "string" then
       local _, tail = splitTail(s)
       local m, a = findDay(tail, day, "(%d+):(%d+)")
       if m then found[id] = { tonumber(m), tonumber(a) }; ids[#ids + 1] = id end
     end
   end
-  table.sort(ids)
+  ns.SortInSlices(ids, function(x, y) return x < y end)
   local out, prev = {}, 0
   for _, id in ipairs(ids) do
+    if ns.MaybeYield then ns.MaybeYield() end
     local m, a = found[id][1], found[id][2]
     local q = type(qty[id]) == "string" and tonumber(findDay(qty[id], day, "(%d+)"))
     out[#out + 1] = b36(id - prev) .. "." .. b36(m) .. "." .. (a ~= m and b36(a) or "") .. "." .. (q and b36(q) or "")
@@ -1370,6 +1440,140 @@ function ns:MergeHistoryDay(market, day, packed)
 end
 
 ---------------------------------------------------------------------------
+-- Hour by hour from a sync partner (Frank, November 29: the price window's day graph on
+-- one account had only the hours that account was online). Like the days above: each
+-- hello carries how many items have a price in each finished hour of the last week, and
+-- each side sends the hours where it has more, one hour at a time.
+---------------------------------------------------------------------------
+-- { [market] = { [hour] = items } } for the hours fromHour..toHour.
+function ns:HistoryHourCounts(fromHour, toHour)
+  local out = {}
+  local hourlyAll = ns.db.historyHourly or {}
+  for _, market in ipairs(ns.KeysOf(hourlyAll)) do
+    local items, c = hourlyAll[market] or {}, nil
+    for _, id in ipairs(ns.KeysOf(items)) do
+      if ns.MaybeYield then ns.MaybeYield() end
+      local s = items[id]
+      if type(s) == "string" then
+        for h in s:gmatch("(%d+):%d+:%d+:%d+") do
+          h = tonumber(h)
+          if h >= fromHour and h <= toHour then
+            c = c or {}
+            c[h] = (c[h] or 0) + 1
+          end
+        end
+      end
+    end
+    if c then out[market] = c end
+  end
+  return out
+end
+
+-- One market's prices for one hour, packed as the days are: "id.cheapest.typical.listed"
+-- in base 36, each id a step from the one before. Returns it and how many items it holds.
+function ns:PackHistoryHour(market, hour)
+  local hourly = (ns.db.historyHourly or {})[market] or {}
+  local found, ids = {}, {}
+  local key = tostring(hour) .. ":"
+  for _, id in ipairs(ns.KeysOf(hourly)) do   -- (in slices, as the days above)
+    if ns.MaybeYield then ns.MaybeYield() end
+    local s = hourly[id]
+    if type(id) == "number" and type(s) == "string" then
+      local m, a, q
+      if s:sub(1, #key) == key then m, a, q = s:match("^" .. key .. "(%d+):(%d+):(%d+)")
+      else m, a, q = s:match("|" .. key .. "(%d+):(%d+):(%d+)") end
+      if m then found[id] = { tonumber(m), tonumber(a), tonumber(q) }; ids[#ids + 1] = id end
+    end
+  end
+  ns.SortInSlices(ids, function(x, y) return x < y end)
+  local out, prev = {}, 0
+  for _, id in ipairs(ids) do
+    if ns.MaybeYield then ns.MaybeYield() end
+    local m, a, q = found[id][1], found[id][2], found[id][3]
+    out[#out + 1] = b36(id - prev) .. "." .. b36(m) .. "." .. (a ~= m and b36(a) or "") .. "." .. (q > 0 and b36(q) or "")
+    prev = id
+  end
+  return table.concat(out, ","), #out
+end
+
+-- New hours into one item's hour-by-hour string, in order, in one pass (Frank's /fl perf,
+-- November 29: merging the week hour by hour rebuilt each item's string once an hour and
+-- left 100 MB of leftovers). list = { { h, m, a, q }, ... } sorted by hour. An hour you
+-- have keeps the lower cheapest, your own typical and the most listed. Returns the new
+-- string and the hours that changed (nil if none).
+local function mergeHours(s, list)
+  local out, changed, i = {}, nil, 1
+  local function add(n)
+    out[#out + 1] = ("%.0f:%.0f:%.0f:%.0f"):format(n[1], n[2], n[3], n[4])
+    changed = changed or {}
+    changed[#changed + 1] = n[1]
+  end
+  for e in s:gmatch("[^|]+") do
+    local eh = tonumber(e:match("^(%d+):"))
+    while eh and list[i] and list[i][1] < eh do add(list[i]); i = i + 1 end
+    if eh and list[i] and list[i][1] == eh then
+      local n = list[i]
+      i = i + 1
+      local em, ea, eq = e:match("^%d+:(%d+):(%d+):(%d+)")
+      em, eq = tonumber(em), tonumber(eq)
+      if em and (n[2] < em or n[4] > eq) then
+        e = ("%.0f:%.0f:%s:%.0f"):format(eh, math.min(n[2], em), ea, math.max(n[4], eq))
+        changed = changed or {}
+        changed[#changed + 1] = eh
+      end
+    end
+    out[#out + 1] = e
+  end
+  while list[i] do add(list[i]); i = i + 1 end
+  return changed and table.concat(out, "|") or s, changed
+end
+
+-- A partner's hours, { [hour] = packed }: returns how many items changed and the set of
+-- hours that changed something. Hours older than a week, and the hour still going, aren't
+-- taken.
+function ns:MergeHistoryHours(market, hours)
+  if type(market) ~= "string" or type(hours) ~= "table" then return 0, {} end
+  local now = thisHour()
+  local byItem = {}
+  for hour, packed in pairs(hours) do
+    hour = tonumber(hour)
+    if hour and type(packed) == "string" and hour < now and hour > now - HOURLY_PRICE_HOURS then
+      local id = 0
+      for e in (packed .. ","):gmatch("([^,]*),") do
+        if ns.MaybeYield then ns.MaybeYield() end
+        local step, m, a, q = e:match("^(%w+)%.(%w+)%.(%w*)%.(%w*)$")
+        step, m = tonumber(step or "", 36), tonumber(m or "", 36)
+        if not (step and m) then break end   -- (after a damaged entry the ids can't be trusted)
+        id = id + step
+        local l = byItem[id]
+        if not l then l = {}; byItem[id] = l end
+        l[#l + 1] = { hour, m, tonumber(a, 36) or m, tonumber(q, 36) or 0 }
+      end
+    end
+  end
+  local hourly = marketTable("historyHourly", market)
+  local n, changedHours = 0, {}
+  local function byHour(x, y) return x[1] < y[1] end
+  for id, list in pairs(byItem) do   -- (a table of our own: safe to give frames back)
+    if ns.MaybeYield then ns.MaybeYield() end
+    if #list > 1 then table.sort(list, byHour) end
+    local s, changed = mergeHours(hourly[id] or "", list)
+    if changed then
+      hourly[id], n = s, n + 1
+      for _, h in ipairs(changed) do changedHours[h] = true end
+    end
+  end
+  return n, changedHours
+end
+
+-- One hour: returns how many items changed.
+function ns:MergeHistoryHour(market, hour, packed)
+  hour = tonumber(hour)
+  if not hour then return 0 end
+  return (ns:MergeHistoryHours(market, { [hour] = packed }))
+end
+
+---------------------------------------------------------------------------
 -- Versions of gear with random stats ("of the Eagle"), from full scans only:
 --   historyVersions[market][id][suffix]       = "day:cheapest:listed|..."            KEEP_DAYS days
 --   historyVersionsWeekly[market][id][suffix] = "week:cheapest:listedSum:days|..."   WEEKLY_WEEKS kept
@@ -1405,15 +1609,15 @@ function ns:RecordVersionHistory(id, bySuffix)
   for suffix, v in pairs(bySuffix) do
     local cheapest, listed = v.m, v.q or 0
     local s = hist[suffix] or ""
-    local lastDay, lastMin, lastQ = s:match("(%d+):(%d+):(%d+)$")
+    local at = lastAt(s)
+    local lastDay, lastMin, lastQ = s:match("^(%d+):(%d+):(%d+)$", at)
     if tonumber(lastDay) == d then
       cheapest, listed = math.min(cheapest, tonumber(lastMin)), math.max(listed, tonumber(lastQ))
-      s = s:gsub("[^|]*$", "")
-    elseif s ~= "" then
-      s = s .. "|"
+    else
+      at = nil
     end
-    s = s .. ("%.0f:%.0f:%.0f"):format(d, cheapest, listed)
-    hist[suffix] = dropOld(s, d - KEEP_DAYS, function(day, m, q) addVersionWeek(id, suffix, day, m, q) end)
+    hist[suffix] = putLast(s, at, ("%.0f:%.0f:%.0f"):format(d, cheapest, listed), d - KEEP_DAYS,
+      function(day, m, q) addVersionWeek(id, suffix, day, m, q) end)
   end
 end
 
@@ -1509,7 +1713,15 @@ function ns:TrimMarketHistory()
         hist[id] = #kept > 0 and table.concat(kept, "|") or nil
       end
       if weekly[id] then weekly[id] = trimCounts(weekly[id], math.floor(d / 7) - WEEKLY_WEEKS) end
-      if hourly[id] then hourly[id] = trimCounts(hourly[id], thisHour() - HOURLY_PRICE_HOURS) end
+      if hourly[id] then
+        -- (the hours leaving the week go into the hour-of-day averages, as in recordHour)
+        local cutoff = thisHour() - HOURLY_PRICE_HOURS
+        for e in hourly[id]:gmatch("[^|]+") do
+          local oh, om = e:match("^(%d+):(%d+)")
+          if tonumber(oh) and tonumber(oh) <= cutoff then foldHour(id, tonumber(oh), tonumber(om), key) end
+        end
+        hourly[id] = trimCounts(hourly[id], cutoff)
+      end
       if qty[id] then qty[id] = trimCounts(qty[id], d - COUNT_DAYS) end
       if sold[id] then sold[id] = trimCounts(sold[id], d - COUNT_DAYS) end
     end
@@ -1799,16 +2011,14 @@ function ns:RecordSold(id, gone, minutes, close, expired)
   local s = sold[id] or ""
   local closeMin = close and minutes or 0
   expired = expired or 0
-  local lastDay, lastGone, lastMin, lastClose, lastExpired = soldEntry(s:match("[^|]*$"))
+  local at = lastAt(s)
+  local lastDay, lastGone, lastMin, lastClose, lastExpired = soldEntry(s:sub(at))
   if lastDay == d then
     gone, minutes, closeMin, expired = gone + lastGone, minutes + lastMin, closeMin + lastClose, expired + lastExpired
-    s = s:gsub("[^|]*$", "")
-  elseif s ~= "" then
-    s = s .. "|"
+  else
+    at = nil
   end
-  s = s .. ("%.0f:%.0f:%.0f:%.0f:%.0f"):format(d, gone, minutes, closeMin, expired)
-  while s:find("|", 1, true) and tonumber(s:match("^(%d+)")) <= d - COUNT_DAYS do s = s:gsub("^[^|]*|", "") end
-  sold[id] = s
+  sold[id] = putLast(s, at, ("%.0f:%.0f:%.0f:%.0f:%.0f"):format(d, gone, minutes, closeMin, expired), d - COUNT_DAYS)
 end
 
 -- Units gone between scans, minutes of scans behind it, and the minutes from close
@@ -1864,7 +2074,7 @@ local function speedKind(id) return ns:ItemKind(id) end
 -- Worked out once per item until the next full scan (or day): the Deals tab and deal
 -- check ask for hundreds of items at a time (/fl perf, October 3: up to 0.28 s).
 local speedCache, speedDay, speedMarket = {}, nil, nil
-function ns:ForgetSellSpeeds() speedCache = {} end
+function ns:ForgetSellSpeeds() if next(speedCache) then speedCache = {} end end
 
 -- Returns nil and the minutes of scans so far when there isn't enough yet; otherwise
 -- { key, label, color, perDay, listed, hours, kind }.

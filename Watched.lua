@@ -78,6 +78,7 @@ end
 -- it again right before each purchase is sent, so a price lowered or removed while a
 -- purchase waits at Confirm applies to it too (Codex review, November 10).
 function ns:FlipLimitNow(id)
+  ns.CheckSell(id)   -- (what a vendor pays now: Prices.lua)
   if ns:IsWatched(id) then
     local limit = ns:WatchLimit(id)
     return limit and math.floor(limit) or nil

@@ -43,6 +43,27 @@ the confirmed crafted-wand exclusions; being made by Enchanting alone is not a
 reason to exclude an item. Flag meaning cross-checked against the public
 [TrinityCore item flags](https://github.com/TrinityCore/TrinityCore/blob/master/src/server/game/Entities/Item/ItemTemplate.h).
 
+## Hotfixes
+
+`build-forever-hotfixes.pl` generates `ForeverHotfixes.lua`: recipes whose materials
+Blizzard changed by hotfix after the catalog's build. Its source is the game client's
+own hotfix cache on the maintainer's PC (`_forever_/Cache/ADB/enUS/DBCache.bin`,
+written when the client closes), read December 8, 2026: client build 71309, hotfixes
+up to push 114720. Only the SpellReagents records are read; nothing about a player or
+account is in them. Materials with a count of 0 are left out. The old materials come
+from `ForeverCrafts.lua`, and for ten enchants and five bags from recipes the addon
+recorded in game in November.
+
+```
+perl tools/build-forever-hotfixes.pl "<game>/_forever_/Cache/ADB/enUS/DBCache.bin"
+```
+
+`RecipeCheck.lua` replaces a saved or built-in recipe's materials only where they
+equal an old list here, so anything newer read from the game stays. It also asks the
+game itself once a session. When the catalog moves to a build that has these changes,
+keep the rows (players' saved recipes can still be old) and add the catalog's former
+materials to the script's `OLDER` list before regenerating.
+
 ## Disenchant model and limits
 
 - [Wago ItemDisenchantLoot CSV](https://wago.tools/db2/ItemDisenchantLoot/csv?version=1.60.1.70938):

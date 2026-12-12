@@ -1062,6 +1062,7 @@ T.test("Buy queue: a flip found gone stays out until a newer price", function()
   end
   T.eq(listed(), true)
   local e = buyingItem(91122, 21)
+  S.items[91122].sell = 294   -- (buying() gives 1c; the flip above says a vendor pays 294)
   e.limit, Q.state, Q.plan, Q.keys = 264, "search", nil, nil
   searchRows({ { auctionID = 21, buyoutAmount = 300, quantity = 1 } })
   Q.planItem({ itemID = 91122 })
@@ -1243,4 +1244,88 @@ T.test("Buy queue: Scroll anywhere only on Vendor flips, while there's something
   T.eq(acts, 0, "turned off: a tick buys nothing"); T.ok(hidden, "and the catcher goes")
   ns.IsAHOpen, ns.BuyQueueAct = realOpen, realAct
   bq.screen, bq.wheel, bq.view, Q.toBuy, Q.state = was[1], was[2], was[3], was[4], was[5]
+end)
+
+-- Frank's AH13, December 7: 30 ms each time over 7,700 items.
+T.test("Buy queue: the flips list looks closely only at items that can be one", function()
+  local key = ns.MarketKey()
+  local realMarket, realFlip = ns.db.prices[key], ns.VendorFlip
+  local buyQueue = ns.db.settings.buyQueue
+  local realView = buyQueue.view
+  local UNDER, OVER, NONE, OLD, NOSELL, WATCHED, UNTIMED = 95801, 95802, 95803, 95804, 95805, 95806, 95807
+  local looked = {}
+  local ok, err = pcall(function()
+    local market = {}
+    ns.db.prices[key] = market
+    for _, id in ipairs({ UNDER, OVER, NONE, OLD, WATCHED, UNTIMED }) do S.items[id] = { name = "Quick " .. id, sell = 100 } end
+    S.items[NOSELL] = { name = "Quick none", sell = 0 }
+    for id = UNDER, UNTIMED do ns.GetItemInfo(id) end
+    market[UNDER] = { m = 50, t = time() }
+    market[OVER] = { m = 100, t = time() }
+    market[NONE] = { m = 50, none = true, t = time() }
+    market[OLD] = { m = 50, t = time() - 901 }
+    market[NOSELL] = { m = 1, t = time() }
+    market[WATCHED] = { m = 500, t = time() }
+    market[UNTIMED] = { m = 50 }
+    ns.db.watchItems = ns.db.watchItems or {}
+    ns.db.watchItems[WATCHED] = { max = 10, t = time() }
+    ns.VendorFlip = function(_, id) looked[id] = (looked[id] or 0) + 1 end
+    buyQueue.view = "flips"
+    Q.buildQueue()
+    T.eq(looked[UNDER], 1); T.eq(looked[UNTIMED], 1); T.ok(looked[WATCHED], "watched: always")
+    T.eq(looked[OVER], nil, "at the vendor price"); T.eq(looked[NONE], nil); T.eq(looked[OLD], nil)
+    T.eq(looked[NOSELL], nil, "vendors don't buy it")
+    -- Not read this session: by the saved price, 200 of them looked at each time.
+    for id in pairs(market) do market[id] = nil end
+    looked = {}
+    for id = 960001, 960300 do market[id] = { m = 50, t = time() }; ns.db.vendorSell[id] = 20 end
+    market[960301] = { m = 50, t = time() }; ns.db.vendorSell[960301] = 80
+    market[960302] = { m = 50, t = time() }
+    Q.buildQueue()
+    local n = 0
+    for _ in pairs(looked) do n = n + 1 end
+    T.eq(looked[960301], 1, "saved vendor price over the cheapest")
+    T.eq(looked[960302], 1, "no saved price")
+    T.eq(n, 202)
+    -- The game never answers for these: the other 100 still get their turn, then all again
+    -- (Codex review, December 7).
+    Q.buildQueue()
+    for id = 960001, 960300 do T.eq(looked[id], 1, "each looked at once, item " .. id) end
+    Q.buildQueue()
+    Q.buildQueue()
+    for id = 960001, 960300 do T.ok(looked[id] >= 2, "and a second round, item " .. id) end
+  end)
+  ns.db.prices[key], ns.VendorFlip, buyQueue.view = realMarket, realFlip, realView
+  ns.db.watchItems[WATCHED] = nil
+  for id = UNDER, UNTIMED do S.items[id], ns.db.vendorSell[id] = nil, nil end
+  for id = 960001, 960302 do ns.db.vendorSell[id] = nil end
+  assert(ok, err)
+end)
+
+-- Codex review, December 7: the item was set aside for two minutes with one still wanted.
+T.test("Buy queue: an item its list still wants comes back in a moment", function()
+  local id = 91410
+  local e = buying(id, 1)
+  local lists = ns.db.shopping.lists
+  ns.db.shopping.lists = {}
+  local list = ns:NewShoppingList("Twice")
+  list.on = true
+  list.items = { { id = id, max = 50, qty = 1 }, { id = id, max = 50, qty = 1 } }
+  e.reason, e.lane, e.want, e.limit = "list", "lists", 1, 50   -- (as if it had been worked out for one)
+  Q.plan = { kind = "commodity", qty = 1, cost = 40 }
+  T.fire("COMMODITY_PURCHASE_SUCCEEDED")   -- (its gold leaves a moment later: the list counts it then)
+  T.eq(Q.cur, nil)
+  T.eq(Q.isSetAside(id), true, "for a moment")
+  ns:NoteListPurchase(id, 1, 40)
+  S.now = S.now + 3
+  T.eq(Q.isSetAside(id), false, "back for the other one")
+  -- The last one bought: the usual wait.
+  Q.cur, Q.plan, Q.state, Q.lateBuys, Q.wonDue = e, { kind = "commodity", qty = 1, cost = 40 }, "buying", {}, {}
+  e.want = 1
+  T.fire("COMMODITY_PURCHASE_SUCCEEDED")
+  S.now = S.now + 3
+  T.eq(Q.isSetAside(id), true, "the list has all it wants")
+  ns.db.shopping.lists = lists
+  Q.cur, Q.plan, Q.state, Q.lateBuys, Q.wonDue = nil, nil, "idle", {}, {}
+  wipe(S.timers)
 end)

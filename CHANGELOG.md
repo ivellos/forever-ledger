@@ -5,9 +5,102 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- Starting prices included: a usual price for every item on each Forever auction house, from Blizzard's own auction data over the two weeks before the release, so tooltips, values and Deals work from your first scan. Used only until your own scans have some; Settings, Global settings, Prices turns them off (GitHub #53).
+
+- Profession window, Most profit: auction house profit and vendor profit side by side for every recipe, the better one in color. Click a heading to sort by it.
+- Writs: shows which orders this character has already done (each can be done only once since Blizzard's December 8 hotfix): hidden in the list unless you untick **Hide done**, left out of **Add yours to a shopping list**, and marked on the writ's tooltip.
+
+### Changed
+- Recipes: the new, mostly much lower material costs of about 190 recipes from Blizzard's December 8 hotfix (Runecloth Bag no longer needs dyes, for example), in profits, values, writ costs and shopping lists.
+- Recipes: materials are checked with the game after you log in and when you open a profession, so later hotfixes are picked up without an addon update.
+- Writs: the new reputation (175, 225 and 300), levels (Expert 20, Artisan 35) and coin pouches. What pouches paid before the hotfix no longer counts in the average.
+- Profession window: much less work while the auction house is being scanned, when the window opens and after every bag change. Prices on the recipes, the panel and the Most profit list now follow new prices every few seconds while it's open.
+- Full scans: less stutter while one is read and saved. A big scan may take a few seconds longer to finish reading.
+- Buy queue: the Vendor flips list is worked out faster.
+
+### Fixed
+- Recipes: a recipe once recorded kept its old materials for good, even after Blizzard changed them.
+- Shopping lists: something you buy above a line's price no longer counts as bought for that line.
+- Profession window: nothing of ours is placed while another addon has the window open but hidden (Linked Inn's background reading).
+- Profession window: closing the panel in combat no longer leaves the side tabs away from the window.
+- Profession window: two materials made from the same one no longer both count its cheapest listing, so the profit isn't shown too high.
+- Profession window: Add materials to a shopping list keeps a material that's cheapest part bought and part made that way, on a Buy line and a Craft line, and can add to the same list again.
+- Profession window: recipes the game is slow to load are no longer left out until you open the window again, and none is shown as cheaper than it is while a material is still loading.
+- Shopping lists: an item you buy for itself and also need as a material on the same list is now bought for both, each up to its own price, and Buy as a set waits until enough are listed for both.
+- Shopping lists: two Craft lines for the same item no longer buy materials for a craft too many.
+- Profession window: the coin tab moves out of the way of other addons' tabs that show up later or stand a little to the side.
+- `/fl api` shows the auction house's name in full, without breaking the line.
+
+## [0.32.1] - 2026-12-07
+
+### Highlights
+- ✓ **Vendor prices after a hotfix**: when Blizzard changes what vendors pay while you play (Bottled Screams went from 2g 50s to 50s), Forever Ledger now notices without a reload, and the Buy queue checks the price again right before it buys a vendor flip.
+
+### Fixed
+- Vendor prices changed by a Blizzard hotfix while you play are noticed without a reload (Bottled Screams went from 2g 50s to 50s and was still shown and bought as a vendor flip). The Buy queue reads the price from the game again right before every vendor flip it buys, and stops if vendors now pay less.
+
+## [0.32.0] - 2026-12-05
+
+### Highlights
+- Δ **Crafting profits in the profession window**: every recipe's profit per craft in the game's list, and a panel beside it with the materials, what a skill point costs and the most profitable recipes.
+- + **Buy as a set**: a shopping list can wait until everything on it is at or under your price, so a craft's materials aren't left half bought.
+- + **Auction length**: pick 2, 8 or 24 hours for the Post tab.
+- + **Ads where you want them**: the Customers window's ads go to Trade, General, Say or Yell.
+- ~ **Disenchant values at today's prices**: the usual-price cap can be turned off, so a price rise counts straight away.
+- ✓ **Whisper errors**: no more "cannot be accessed while tainted" errors on whispers after using the Customers window's Whisper button.
+
+### Added
+
+- Profession window: each recipe in the game's list shows its profit per craft, and a panel beside the window shows the picked recipe's result on the auction house, from a vendor and by disenchanting, its materials (bought, from a vendor or made), what a skill point costs, how fast it sells, what learning it takes, and Add materials to a shopping list. Each material shows buying and making it side by side (the cheaper counts), and what it sells for only the ways open to it, the best lit; a Most profit list of the profession's recipes, including the ones not learned yet; prices under the materials in the game's recipe details; Master Chef (Cooking) and Working Overtime (skill points) read from your Legacy perks for each character. A coin tab beside the window shows or hides the panel, on the tab strip All the Things and Profession Shopping List share: one panel at a time, with the tabs at its edge. Settings, Profession window.
+- Settings, Selling: **Auction length** for the Post tab (2, 8 or 24 hours; a group with its own post rule keeps its own).
+- Settings, Customers: **Post ads in** Trade, General, Say or Yell (the Customers window's ad buttons).
+- Settings, Prices: **Disenchant and craft results at their usual price** can be turned off, so a rise in a material's price counts straight away.
+- Shopping lists: shift-click an item to link it in chat, ctrl-click to try it on (or open the price window, when that is your price click; the hover says which).
+- Shopping lists: **Buy as a set**, so the Buy queue buys a list only when everything on it is at or under your price, scarcest first; a craft's materials aren't left half bought.
+
+### Changed
+
+- Help: the longer entries are split into short paragraphs, so they are easier to read.
+
+### Fixed
+
+- Whispers no longer cause "cannot be accessed while tainted" errors after using the Customers window's Whisper button: it now puts the player's name in chat, and clicking it there opens the whisper.
+
+### Removed
+
+- Prices for CraftProfit (added in 0.31.0): Forever Ledger is building crafting profits of its own instead, in the tooltips now and in the profession window next.
+
+## [0.31.0] - 2026-11-29
+
+### Highlights
+- Δ **Tooltips, rebuilt**: short, with Shift for the details; on a stack, each and the whole stack side by side.
+- + **Craft it and recipes**: the profit when one of your characters can craft an item; on recipes, who knows it, who can learn it and when it pays for itself.
+- + **Prices for CraftProfit**: Forever Ledger is one of CraftProfit's price sources, with your own scans.
+- + **Hours from your other account**: with sync on, the last week's hour-by-hour prices fill in from your other account.
+- ~ **Gaps in price graphs**: a dotted line holds the last price where scans are far apart.
+- ✓ **Hidden game text**: no more "secret string value" errors from tooltips, trainers, item links or the chat window.
+- ✓ **Smoother sync**: no stutter when your other account comes online after a long time apart.
+
+### Added
+
+- **Prices for CraftProfit**: with CraftProfit installed, Forever Ledger is one of its price sources (pick Forever Ledger in its Price source setting), so its crafting profits can use your own scans. Settings, Global settings, Prices turns it off.
+- More for other addons in `ForeverLedgerAPI`: vendor prices, about how many sell a day, prices of each random-stat version of gear, and a notice when new prices are saved (docs/DEVELOPING.md).
+- With sync on, the hour-by-hour prices of the last week are filled in from your other account when the two connect, as the days already were, so the day graphs show the hours you were offline.
+- Each item's prices by hour of the day are now saved as its hours turn a week old, for showing the best times to buy and sell once there are a few weeks of them.
+
+### Changed
+
+- **Tooltips, rebuilt**: short by default (the auction house's cheapest and usual price, what it's worth to you, the best way to use it), with Shift for the details. On a stack, every price shows each and the whole stack, lined up in two columns. New: **Craft it**, the profit on each craft when one of your characters can make the item, and on recipes who knows it, who can learn it and after how many crafts it pays for itself. Price history moved from Ctrl into the Shift details. Settings, Tooltips: Tooltip size is now Short, Shift for details or Everything at once.
+- Price window graphs: where scans are far apart, a dotted line holds the last price until the next scan and on to now, instead of loose dots, and a thin strip under the day and week graphs marks the hours that had a scan.
+
 ### Fixed
 
 - No more "string conversion on a secret string value" errors when the game hides a tooltip line, a trainer's title or an item link from addons: Forever Ledger now skips what it can't read.
+- A trainer whose list the game partly hides is still read, and one failed read no longer stops the recipe book reading trainers until a reload.
+- Sync no longer stutters for a moment when your other account comes online after a long time apart: what changed is sent over several frames, and hours of prices are packed and taken in a day at a time.
+- When your other account went offline with two lots of prices still waiting to go, the earlier lot was never sent again. Now it is.
+- System messages that name players (hidden from addons now) could fail in the chat window with "string conversion on a secret string value (execution tainted by 'ForeverLedger')". Sync's filter for "No player named" is now in place only for a few seconds after it whispers your other account, and never in an instance or a fight.
 
 ## [0.30.0] - 2026-11-25
 
