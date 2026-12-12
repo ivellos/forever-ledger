@@ -30,7 +30,7 @@ local function historyLines(tt, id)
   end
   ns:AddTooltipLine(tt, "Price history", LR, LG, LB)
   ns:AddTooltipDoubleLine(tt, "  Typical, last " .. #days .. (#days == 1 and " day" or " days"),
-    lo == hi and ns.Money(lo) or (ns.Money(lo) .. " to " .. ns.Money(hi)), 0.7, 0.7, 0.7, 1, 1, 1)
+    lo == hi and ns.Money(lo) or (ns.Money(lo) .. ns.LocalizeText(" to ") .. ns.Money(hi)), 0.7, 0.7, 0.7, 1, 1, 1)
   -- Trend: the last 3 days' typical price against the days before them.
   if #days >= 5 then
     local recent, older, rn, pn = 0, 0, 0, 0
@@ -677,9 +677,9 @@ local function addLines(realTT, id, part, copyPrice)
       -- The standing it was seen at, when above Neutral (reputation discounts).
       local standing = buy.rep and buy.rep > 4 and (_G["FACTION_STANDING_LABEL" .. buy.rep] or ("standing " .. buy.rep))
       -- Under a copper each (ammo): the stack price, "1c for 5".
-      local shown = (buy.p < 1 and buy.n) and (ns.Money(math.floor(buy.p * buy.n + 0.5)) .. " for " .. buy.n) or ns.Money(buy.p)
+      local shown = (buy.p < 1 and buy.n) and (ns.Money(math.floor(buy.p * buy.n + 0.5)) .. ns.LocalizeText(" for ") .. buy.n) or ns.Money(buy.p)
       ns:AddTooltipDoubleLine(tt, "Vendor sells it for", shown .. (buy.lim and " |cff999999limited|r" or "")
-        .. (standing and (" |cff999999at " .. standing .. "|r") or ""), LR, LG, LB, 1, 1, 1)
+        .. (standing and (ns.LocalizeText(" |cff999999at ") .. standing .. "|r") or ""), LR, LG, LB, 1, 1, 1)
     end
     lap("prices in detail")
     -- The other ways to use it, after the best one above.

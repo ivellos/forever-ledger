@@ -468,7 +468,7 @@ local function records(tab, from, charOK, match, opts)
           local name
           if kind == "day" then
             name = e.running and "Today, so far" or (e.day == ns.LocalDay() and "Today" or date("%A", e.t))
-          else name = e.running and "This login, so far" or ("Login, to " .. date("%H:%M", e.stop or e.t)) end
+          else name = e.running and "This login, so far" or (ns.LocalizeText("Login, to ") .. date("%H:%M", e.stop or e.t)) end
           out[#out + 1] = { t = e.t, session = e, item = name, kind = "Session", length = e.secs, total = gained,
             amount = gained, loot = e.loot or 0, rate = ns.SessionRate and ns.SessionRate(e) or nil, char = e.c,
             sessionDay = kind == "day" or nil }

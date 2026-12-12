@@ -616,7 +616,7 @@ function ns:CrateTooltipText(id)
   for _, p in ipairs(r.cheapest.parts) do parts[#parts + 1] = p.qty .. " " .. p.name end
   local per = ""
   if r.perFavor then
-    per = (", about %s per Favor (%d Favor)"):format(money(r.perFavor), r.favor)
+    per = ns.LocalizeText(", about %s per Favor (%d Favor)"):format(money(r.perFavor), r.favor)
   end
   return ("Cheapest fill: %s, %s%s"):format(table.concat(parts, " + "), money(r.cheapest.cost), per)
 end
@@ -833,7 +833,7 @@ function ns:RefreshCrates()
   local favor = ns.db.favor[ns.CharKey()]
   local pouch = ns.PouchText and ns:PouchText("crate")
   f.info:SetText(("Cheapest way to fill each Waylaid Crate at your last scan's prices, least gold per Favor first. A turn-in gives 5 Merchant's Favor a level for gathered goods (Herbs, Ore, Textiles, Curiosities), 10 a level for crafted goods (Fabrics, Ingots, Parts); Favor turns white once a turn-in has checked it. Its money varies, so it isn't counted%s. You have %s Merchant's Favor on this character.%s Click a crate for every bundle."):format(
-    pouch and (" (coin pouches from crates: " .. pouch .. ")") or "", favor and tostring(favor) or "?", unread > 0 and (" %d crates still loading."):format(unread) or ""))
+    pouch and (ns.LocalizeText(" (coin pouches from crates: ") .. pouch .. ")") or "", favor and tostring(favor) or "?", unread > 0 and (" %d crates still loading."):format(unread) or ""))
 
   f.content:SetWidth(width)
   local y, n, nd = 0, 0, 0
