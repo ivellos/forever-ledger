@@ -325,6 +325,9 @@ function T:Button(parent, label, width, onClick, height, name)
   b:SetFontString(fs)
   ns.LocalizeButton(b)
   b:SetText(label)
+  if ns.HasLocale() and width > 10 and fs:GetStringWidth() > width - 6 then
+    fs:SetFont(T.font, 11, "")
+  end
   function b:SetSelected(on) self.selected = on; buttonLook(self, false) end
   -- The main action on a screen: accent edge and tint.
   function b:SetPrimary(on) self.primary = on; buttonLook(self, false) end

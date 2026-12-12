@@ -832,7 +832,7 @@ local rows = {}
 local COLS = {
   { key = "name", label = "Order" },
   { key = "prof", label = "Profession", w = 96 },
-  { key = "rep", label = "Rep", w = 34, right = true },
+  { key = "rep", label = "Rep", w = 44, right = true },
   { key = "where", label = "Deliver to", w = 116 },
   { key = "cost", label = "Cheapest", w = 104, right = true },
   { key = "perRep", label = "Per rep", w = 62, right = true },
@@ -1054,7 +1054,7 @@ function ns:RefreshWrits()
     h:SetSize(lay[c.key].w, 22)
     h.fs:SetJustifyH(c.right and "RIGHT" or "LEFT")
     local on = sort.key == c.key
-    h.fs:SetText(c.label .. (on and (sort.desc and " v" or " ^") or ""))
+    h.fs:SetText(ns.LocalizeText(c.label) .. (on and (sort.desc and " v" or " ^") or ""))
     local col = on and T.accent or T.dim
     h.fs:SetTextColor(col[1], col[2], col[3], 1)
   end
@@ -1116,7 +1116,7 @@ function ns:RefreshWrits()
     r.icon:SetPoint("LEFT", r, "LEFT", lay.name.x, 0)
     local e = x.e
     local values = {
-      name = (e.qty > 1 and (e.qty .. " x ") or "") .. x.name .. (x.have and (T:AccentCode() .. "  yours|r") or "") .. (x.done and dim("  done") or ""),
+      name = (e.qty > 1 and (e.qty .. " x ") or "") .. x.name .. (x.have and (T:AccentCode() .. ns.LocalizeText("  yours|r")) or "") .. (x.done and dim(ns.LocalizeText("  done")) or ""),
       prof = e.prof,
       rep = tostring(ns.WritRep(e)),
       where = e.who or dim(e.zone and "not confirmed" or "not known yet"),

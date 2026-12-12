@@ -2794,7 +2794,7 @@ end
 -- number, so 9999 looked like 9 and the queue rightly bought for 9999 (owner's test,
 -- October 3; the 601 Strange Dust before it was the same).
 -- Up to wider (owner's screenshot, October 5: 1g 20s showed as "20s", cut off).
-local C = { name = 22, get = 144, max = 198, want = 268, have = 372, now = 416, x = 420 }
+local C = { name = 22, get = 140, max = 198, want = 268, have = 372, now = 416, x = 420 }
 -- Not buying: Item, Checked, Listed, Have, Cheapest (at C.now).
 local SC = { checked = 190, listed = 292, have = 350 }
 
@@ -3356,11 +3356,12 @@ local function listRow(i)
   r.age = T:Text(r, 11, T.dim)
   r.age:SetPoint("LEFT", C.want, 0)
 
-  r.mode = T:Button(r, "Buy", 44, function()
+  r.mode = T:Button(r, "Buy", 54, function()
     r.entry.mode = r.entry.mode ~= "craft" and "craft" or nil
     Q.built = 0
     refreshLists()
   end, 20)
+  r.mode:GetFontString():SetFont(T.font, 11, "")
   r.mode:SetPoint("LEFT", C.get, 0)
   r.mode:HookScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -3677,7 +3678,7 @@ refreshLists = function()
   -- Headings line up like what's under them (owner, October 6: only Up to sat to the
   -- right, which felt off): centred over the Buy buttons and the Up to and Want boxes,
   -- right-aligned over the numbers in Have and Now.
-  place("Buy/Craft", not search and (C.get + 22) or nil, "center")
+  place("Buy/Craft", not search and (C.get + 27) or nil, "center")
   place("Up to", not search and (C.max + 33) or nil, "center")
   place("Want", not search and (C.want + 21) or nil, "center")
   place("Checked", search and SC.checked or nil)

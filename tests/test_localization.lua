@@ -218,6 +218,38 @@ local function source(file)
   f:close()
   return s
 end
+T.test("Localization: sorted writ and crate headings retain the translation", function()
+  local function heading(file, label, key, on, desc, locale)
+    local line = assert(source(file):match(":SetText%(([^\n]-c%.label[^\n]-)%)\n"))
+    local render = assert(loadstring("local ns, c, on, sort = ...\nreturn " .. line))
+    local ns = loadLocale(locale)
+    return ns.LocalizeDisplayText(render(ns, { label = label, key = key }, on, { desc = desc }))
+  end
+  T.eq(heading("Writs.lua", "Rep", "rep", true, true, "ruRU"), "Реп. v")
+  T.eq(heading("Writs.lua", "Rep", "rep", true, false, "ruRU"), "Реп. ^")
+  T.eq(heading("Writs.lua", "Rep", "rep", false, false, "ruRU"), "Реп.")
+  T.eq(heading("Crates.lua", "Per Favor", "perFavor", true, false, "ruRU"), "За обязат. ^")
+  T.eq(heading("Crates.lua", "Per Favor", "perFavor", true, false, "enUS"), "Per Favor ^")
+end)
+
+T.test("Localization: Russian profession details, prices and shopping list syntax", function()
+  local ns = loadLocale("ruRU")
+  T.eq(ns.LocalizeText("%d recipes, most vendor profit first"):format(12), "Рецептов: 12. По прибыли у торговца")
+  T.eq(ns.LocalizeText("skill %d"):format(225), "навык 225")
+  T.eq(ns.LocalizeText("yellow"), "жёлтый")
+  T.eq(ns.LocalizeText("Opens into one Expert order (225 reputation)"),
+    "Внутри один заказ. Ранг: Умелец. Репутация: 225")
+  T.eq(ns.LocalizeText("skill points %d%% more likely"):format(10), "шанс повысить навык +10%")
+  T.eq(ns.LocalizeText("Sync: filled in 22 hours of hour-by-hour prices from Mira."),
+    "Синхронизация: получены цены за 22 часа от Mira.")
+  T.eq(ns.LocalizeText("starting prices, 11 days of every player's listings"),
+    "начальные цены по лотам всех игроков за 11 дней")
+  T.eq(ns.LocalizeText("Buy as a set"), "Купить комплектом")
+  T.eq(ns.LocalizeText("buy as a set"), "buy as a set")
+  local link = "|Hitem:2589|h[Льняной материал]|h"
+  T.eq(ns.LocalizeDisplayText(ns.LocalizeText("  Price (%s)"):format(link)), "  Цена (" .. link .. ")")
+end)
+
 T.test("Localization: actual shuffle step is translated before its number", function()
   local ns, s = locale(), source("Shuffles.lua")
   local body = s:match("(local function stepText.-)\n%-%- Plain%-text steps")
