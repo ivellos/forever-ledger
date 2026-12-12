@@ -89,16 +89,26 @@ and formatting after, as before.
   }
   ```
 
-### Russian, as a worked example
+### Checking a Russian translation
 
-`Locales\ruRU.lua` uses most of the optional parts:
+In `Locales/ruRU.lua`, `language.forms` selects the noun in a counted message.
+For example, `ns.LocalizeFormatted("%d items", 22)` gives "22 предмета".
+Try 1, 2, 5, 11, 14 and 21 too. For a heading with a sort arrow, translate the
+label first, as in `ns.LocalizeText(c.label) .. " ^"`. The dictionary has the
+label alone.
 
-- `language.forms` and three-form tables cover counted nouns.
-- `language.TransformVisible` writes a range the Russian way: "1 to 3" becomes "1—3".
-- `language.FormatElapsed` writes "2 мин 5 с", and `language.postMarks` supplies the Post tab's states, where one English word needs different Russian ones.
-- `language.chatWords` teaches the Customers finder the Russian words for "looking for" and "offering", and the Russian names of professions and services.
+- `language.TransformVisible` turns "1 to 3" into "1 — 3" in displayed text.
+- `language.FormatElapsed(125)` returns "2 мин 5 с".
+- `language.postMarks` supplies the Post tab's status labels.
+- `language.chatWords` helps the Customers finder distinguish a request in Trade chat from someone offering the same service.
 
-`tests/test_localization.lua` loads both language files and checks their placeholders, and `lua5.1 tools/locale-report.lua ruRU` lists what Russian still misses. The same two commands check a new language.
+Run `lua5.1 tests/run.lua` for the placeholder and grammar tests. Then run
+`lua5.1 tools/locale-report.lua ruRU` and check the suggested strings where
+they appear in the code. Some are diagnostic messages or parts of longer lines.
+
+In the game, sort a column both ways and check the arrow and the next heading.
+Try the Buy queue's purchase modes and the Writs checkbox beside the shopping
+list button. Check all three themes, especially FL Bronze with its larger text.
 
 ## What the addon reads from the game
 
