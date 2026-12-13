@@ -8,10 +8,10 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 
 ## Being tested now
 
-- **Gold making, one list**: in the addon since 0.27.0: every way to make gold the addon finds in one tab (crafts that sell, conversions, vendor flips, deals, disenchanting, Booty Bay), with filters you can save, and for a craft the cheapest way to get its materials for the number you'll make: the few cheap listings bought, the rest made from their own materials where that's cheaper, nothing counted twice. Replaces the Shuffles and Deals tabs.
+- **Gold making, one list**: in the addon since 0.27.0: every way to make gold the addon finds in one tab (crafts that sell, conversions, vendor flips, deals, disenchanting, the neutral auction house), with filters you can save, and for a craft the cheapest way to get its materials for the number you'll make: the few cheap listings bought, the rest made from their own materials where that's cheaper, nothing counted twice. Replaces the Shuffles and Deals tabs.
 - **Your language**: in the addon since 0.28.0: text in Simplified Chinese, and Russian since 0.29.0 (more languages welcome), and everything that reads the game works on clients in any language.
 - **Arcane Salvager**: measuring how much it really improves disenchanting (nothing official says), then a plan for using it well: saving up greens and disenchanting them in 15-minute Salvager windows when the extra materials are worth more than the Salvager costs.
-- **Neutral auction houses**: in the addon since 0.15.0 (Booty Bay prices kept as their own market, the 15% cut in the math, and a Booty Bay view, now a button on Gold making). Next: items only one faction can buy, to sell to the other side.
+- **Neutral auction houses**: in the addon since 0.15.0 (the neutral auction house in Booty Bay, Gadgetzan and Everlook kept as its own market, the 15% cut in the math, and a Neutral AH view on Deals and Gold making). Next: items only one faction can buy, to sell to the other side.
 - **Where recipes come from**: original Classic vendor, drop and trainer locations are shown as "(Classic)" until players confirm them in Forever.
 - **Sell speed**: a rating per item (Fast, Steady, Slow, Rare, No sales seen), judged against items of the same kind, from listings that vanished before they could have expired. In the addon now and building up data; next: comparing items against each other within their kind, and spotting patches that change what sells.
 
@@ -53,8 +53,8 @@ What's already in the addon is in the [changelog](CHANGELOG.md). Download: [Rele
 
 ## Professions
 
-- **Crafting profits in the profession window**: in the addon since 0.32.0 (each recipe's profit per craft in the game's list, and a panel beside it with the materials bought or made, what a skill point costs and the most profitable recipes, learned or not). Next: more polish from players' feedback.
-- **Craftsman's Writs**: in the addon since 0.27.0 (every order, the cheapest way to fill it and the cost per reputation, with a shopping list). Next: the orders read from the game's own data instead of player guides.
+- **Crafting profits in the profession window**: in the addon since 0.32.0 (each recipe's profit per craft in the game's list, and a panel beside it with the materials bought or made, what a skill point costs and the most profitable recipes, learned or not; since 0.33.0 the profit on the auction house and at a vendor side by side, and recipe materials checked with the game after a hotfix). Next: more polish from players' feedback.
+- **Craftsman's Writs**: in the addon since 0.27.0 (every order, the cheapest way to fill it and the cost per reputation, with a shopping list; since 0.33.0 the orders each character has done, as each can be done only once). Next: the orders read from the game's own data instead of player guides.
 - **Enchant ratings**: which enchants are worth making and selling.
 - **Trainers**: pin the nearest trainer of the tier you need.
 - **Cooldown tracker**: profession and camping cooldowns across your characters.

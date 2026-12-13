@@ -5,10 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-12
+
+### Highlights
+- Δ **Blizzard's December 8 hotfix**: the new, mostly much lower material costs of about 190 recipes in every profit, value and shopping list, and recipes checked with the game, so later hotfixes are picked up without an update.
+- Δ **Starting prices included**: a usual price for every item on each Forever auction house, so tooltips, values and Deals work from your first scan.
+- + **Auction house and vendor profit side by side**: the profession window's Most profit list shows both, the better one in color; click a heading to sort by it.
+- + **Writs you've done**: each order can now be done only once, so the Writs tab hides the ones this character has done and a writ's tooltip says so. The new reputation and coin pouches are in too.
+- ~ **Neutral AH**: the neutral auction house is called Neutral AH and yours is named by faction, so the advice reads right wherever you stand.
+- ✓ **Post tab**: items the game hadn't loaded yet no longer show none listed while many are on sale.
+- ✓ **Shopping lists**: something you buy above a line's price no longer counts as bought for that line.
+
 ### Added
 - An icon in the game's AddOns list (it showed a question mark).
 - Starting prices included: a usual price for every item on each Forever auction house, from Blizzard's own auction data over the two weeks before the release, so tooltips, values and Deals work from your first scan. Used only until your own scans have some; Settings, Global settings, Prices turns them off (GitHub #53).
-
 - Profession window, Most profit: auction house profit and vendor profit side by side for every recipe, the better one in color. Click a heading to sort by it.
 - Writs: shows which orders this character has already done (each can be done only once since Blizzard's December 8 hotfix): hidden in the list unless you untick **Hide done**, left out of **Add yours to a shopping list**, and marked on the writ's tooltip.
 

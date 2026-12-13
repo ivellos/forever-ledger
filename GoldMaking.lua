@@ -243,7 +243,7 @@ function ns:GoldIdeas()
   for _, d in ipairs(ns:FindDeals(DEAL_AGE)) do
     if d.kind == "usual" and ns:DealShown(d) then rows[#rows + 1] = dealRow(d) end
   end
-  part("Booty Bay")
+  part("Neutral AH")
   neutralRows(rows)
   part(nil)
   return rows, noPrice or 0

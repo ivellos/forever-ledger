@@ -173,9 +173,15 @@ end
 -- { ..., fix = true } a fix (a wrench). The small ones share one card.
 ---------------------------------------------------------------------------
 ns.WHATS_NEW = {
-  version = "0.32.1",
+  version = "0.33.0",
   lines = {
-    { "Vendor prices after a hotfix: when Blizzard changes what vendors pay while you play, Forever Ledger now notices without a reload, and the Buy queue checks the price again right before it buys a vendor flip.", fix = true },
+    { "Blizzard's December 8 hotfix: the new, mostly much lower material costs of about 190 recipes in every profit, value and shopping list, and recipes checked with the game, so later hotfixes are picked up without an update.", major = true },
+    { "Starting prices included: a usual price for every item on each Forever auction house, so tooltips, values and Deals work from your first scan.", major = true },
+    { "Auction house and vendor profit side by side: the profession window's Most profit list shows both, the better one in color; click a heading to sort by it." },
+    { "Writs you've done: each order can now be done only once, so the Writs tab hides the ones this character has done and a writ's tooltip says so. The new reputation and coin pouches are in too." },
+    { "Neutral AH: the neutral auction house is called Neutral AH and yours is named by faction, so the advice reads right wherever you stand.", change = true },
+    { "Post tab: items the game hadn't loaded yet no longer show none listed while many are on sale.", fix = true },
+    { "Shopping lists: something you buy above a line's price no longer counts as bought for that line.", fix = true },
   },
 }
 
