@@ -56,9 +56,9 @@ end
 
 local function saveBags()
   if not ns.db then return end
+  local inv = mine()   -- (yours as soon as you play it, whether or not the bags can be read yet)
   local counts, slots = scan(bagIDs())
   if slots == 0 then return end
-  local inv = mine()
   inv.bags, inv.t = counts, time()
   shareSoon()
 end
@@ -66,9 +66,9 @@ end
 local bankOpen = false
 local function saveBank()
   if not ns.db or not bankOpen then return end
+  local inv = mine()
   local counts, slots = scan(bankIDs())
   if slots == 0 then return end
-  local inv = mine()
   inv.bank, inv.bankT = counts, time()
   shareSoon()
 end
