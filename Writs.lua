@@ -812,12 +812,12 @@ function ns:WritTooltipLines(id)
     -- A sealed writ: the average order of its tier at today's prices. Worked out a few
     -- orders a frame and kept for 10 minutes (Frank's AN30, November 17: all of a tier's
     -- orders at once, again every 30 seconds, froze the game for half a second on a hover).
-    local line = ("Opens into one %s order (%d reputation)"):format(tier.label, tier.rep)
+    local line = ns.LocalizeText("Opens into one %s order (%d reputation)"):format(ns.LocalizeText(tier.label), tier.rep)
     local a = ns.WritTierAverage(tier.key)
-    if a and a.avg then line = line .. (", which costs about %s to fill on average"):format(ns.Money(math.floor(a.avg + 0.5))) end
+    if a and a.avg then line = line .. ns.LocalizeText(", which costs about %s to fill on average"):format(ns.Money(math.floor(a.avg + 0.5))) end
     local done, all = ns.WritsDone(tier.key)
     if done == 0 then return { line } end
-    return { line, ("This character has done %d of the %d %s orders (each only once)"):format(done, all, tier.label) }
+    return { line, ns.LocalizeText("This character has done %d of the %d %s orders (each only once)"):format(done, all, ns.LocalizeText(tier.label)) }
   end
 end
 
@@ -949,15 +949,15 @@ local function rowTooltip(self)
   if ns.WritDone(e) then ns:TooltipAddLine("Already done on this character (each order only once)", 0.93, 0.52, 0.59) end
   ns:TooltipAddDoubleLine("Writ", t.level and ("%s, %d reputation, level %d"):format(t.label, ns.WritRep(e), t.level)
     or ("%s, %d reputation"):format(t.label, ns.WritRep(e)), 0.7, 0.7, 0.7, 1, 1, 1)
-  ns:TooltipAddDoubleLine("Deliver to", e.who and (e.who .. (e.zone and (", " .. e.zone) or "")) or (e.zone and ("not known yet (players say " .. e.zone:gsub("%?$", "") .. ")") or "not known yet"),
+  ns:TooltipAddDoubleLine("Deliver to", e.who and (e.who .. (e.zone and (", " .. e.zone) or "")) or (e.zone and (ns.LocalizeText("not known yet (players say ") .. e.zone:gsub("%?$", "") .. ")") or "not known yet"),
     0.7, 0.7, 0.7, 1, 1, 1)
   ns:TooltipAddDoubleLine("To make it", ("%s, skill %d"):format(e.prof, e.skill or 0), 0.7, 0.7, 0.7, 1, 1, 1)
   ns:TooltipAddDoubleLine("Coin pouch", ns:PouchText(e.tier) or ("up to %s, not counted"):format(ns.Money(t.pouch)), 0.7, 0.7, 0.7, 1, 1, 1)
   local s, got = e.quest and ns.db.writSeen and ns.db.writSeen[e.quest], {}
-  if s and s.qty then got[#got + 1] = "amount" end
-  if s and s.who then got[#got + 1] = "customer" end
-  if learnedRep(e, s) then got[#got + 1] = "reputation" end
-  ns:TooltipAddLine(#got > 0 and ("Checked in game: " .. table.concat(got, ", ") .. ".") or "From player guides until you take or hand in this order.", 0.6, 0.6, 0.6, true)
+  if s and s.qty then got[#got + 1] = ns.LocalizeText("amount") end
+  if s and s.who then got[#got + 1] = ns.LocalizeText("customer") end
+  if learnedRep(e, s) then got[#got + 1] = ns.LocalizeText("reputation") end
+  ns:TooltipAddLine(#got > 0 and (ns.LocalizeText("Checked in game: ") .. table.concat(got, ", ") .. ".") or "From player guides until you take or hand in this order.", 0.6, 0.6, 0.6, true)
   if c and ns.GoldPlanLines then
     ns:TooltipAddLine(" ")
     ns:TooltipAddLine("The cheapest way", 1, 0.82, 0)
@@ -1141,10 +1141,10 @@ function ns:RefreshWrits()
   f.sf.UpdateScrollBar()
   local opened = {}
   for _, k in ipairs({ "J", "E", "A" }) do
-    if sealed[k] then opened[#opened + 1] = ("%d Sealed %s's Writ"):format(sealed[k], TIERS[k].label) end
+    if sealed[k] then opened[#opened + 1] = ns.LocalizeText("%d Sealed %s's Writ"):format(sealed[k], ns.LocalizeText(TIERS[k].label)) end
   end
   f.summary:SetText(("%d orders, %d with a price, %d of %d done.   %s"):format(#list, priced, allDone, #WRITS,
-    #opened > 0 and (T:AccentCode() .. "Still sealed in your bags: " .. table.concat(opened, ", ") .. ": open them to see their orders.|r") or dim((costRun and not costRun.stopped) and "Working out the costs..." or priced < #list and "Orders without a price: nothing listed at your last full scan, and no materials priced." or "Hover an order for the cheapest way to get it.")))
+    #opened > 0 and (T:AccentCode() .. ns.LocalizeText("Still sealed in your bags: ") .. table.concat(opened, ", ") .. ns.LocalizeText(": open them to see their orders.|r")) or dim((costRun and not costRun.stopped) and "Working out the costs..." or priced < #list and "Orders without a price: nothing listed at your last full scan, and no materials priced." or "Hover an order for the cheapest way to get it.")))
   if #list == 0 and hidden > 0 and #opened == 0 then
     f.summary:SetText(dim("This character has done all of these orders (each only once). Untick Hide done to see them."))
   elseif s.tier == "mine" and #list == 0 and #opened == 0 then
