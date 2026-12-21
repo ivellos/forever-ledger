@@ -6,16 +6,20 @@ local _, ns = ...
 -- on (Settings, Global settings, Advanced; Sync.lua); theirs arrive marked via = name.
 -- inventory[charKey] = { bags = { [itemID] = count }, bank = { ... }, t, bankT, via }
 ---------------------------------------------------------------------------
+-- Returns the counts and how many slots there were: 0 slots means the game wouldn't say
+-- (not loaded yet, or already put away at logout), which isn't the same as empty.
 local function scan(bagIDs)
-  local counts = {}
-  if not (C_Container and C_Container.GetContainerNumSlots) then return counts end
+  local counts, slots = {}, 0
+  if not (C_Container and C_Container.GetContainerNumSlots) then return counts, slots end
   for _, bag in ipairs(bagIDs) do
-    for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+    local size = C_Container.GetContainerNumSlots(bag) or 0
+    slots = slots + size
+    for slot = 1, size do
       local info = C_Container.GetContainerItemInfo(bag, slot)
       if info and info.itemID then counts[info.itemID] = (counts[info.itemID] or 0) + (info.stackCount or 1) end
     end
   end
-  return counts
+  return counts, slots
 end
 
 local function bagIDs()
@@ -52,16 +56,20 @@ end
 
 local function saveBags()
   if not ns.db then return end
+  local counts, slots = scan(bagIDs())
+  if slots == 0 then return end
   local inv = mine()
-  inv.bags, inv.t = scan(bagIDs()), time()
+  inv.bags, inv.t = counts, time()
   shareSoon()
 end
 
 local bankOpen = false
 local function saveBank()
   if not ns.db or not bankOpen then return end
+  local counts, slots = scan(bankIDs())
+  if slots == 0 then return end
   local inv = mine()
-  inv.bank, inv.bankT = scan(bankIDs()), time()
+  inv.bank, inv.bankT = counts, time()
   shareSoon()
 end
 
@@ -80,7 +88,17 @@ ns:On("BANKFRAME_OPENED", function() bankOpen = true; C_Timer.After(0.5, saveBan
 ns:On("PLAYERBANKSLOTS_CHANGED", function() C_Timer.After(0.5, saveBank) end)
 ns:On("BANKFRAME_CLOSED", function() saveBank(); bankOpen = false end)
 ns:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(3, saveBags) end)
-ns:On("PLAYER_LOGOUT", saveBags)
+-- At logout the game has already put the bags away and reads them as empty: saving then wiped
+-- every character's bags (issue #57, December 20; the same in Frank's saved data). Every
+-- change is saved 2 seconds after it, so only one still waiting is read here, and an empty
+-- answer is never taken.
+ns:On("PLAYER_LOGOUT", function()
+  if not queued or not ns.db then return end
+  local counts = scan(bagIDs())
+  if not next(counts) then return end
+  local inv = mine()
+  inv.bags, inv.t = counts, time()
+end)
 
 -- Where an item is: this character's bags (live) and bank (as last seen), plus other
 -- characters on this account. Returns bags, bank, alts total, and { [name] = count }.

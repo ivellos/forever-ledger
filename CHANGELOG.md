@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- Characters: the bags of your other characters showed empty, and items in them were missing from Have on lists and in counts, because logging out wiped what was saved. Log in once on each character to fill them in again (GitHub #57).
+
 ## [0.33.0] - 2026-12-12
 
 ### Highlights

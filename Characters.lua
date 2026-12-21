@@ -629,10 +629,11 @@ function ns:RefreshCharacters()
   f.empty:SetText((noData and "Nothing saved for this character yet: log in on it once (and open its bank to see that too).")
     or (f.search:GetText() ~= "" and "Nothing here matches the search.")
     or (state.where == "bank" and "Nothing saved from the bank yet: open the bank on this character once.")
+    or (inv and key ~= ns.CharKey() and not next(inv.bags or {}) and "Nothing saved from this character's bags yet: log in on it once.")
     or "Nothing here.")
   local when = ""
   if inv then
-    when = dim(("   Bags %s%s"):format(key == ns.CharKey() and "now" or (inv.t and ns.Age(inv.t) or "?"),
+    when = dim(("   Bags %s%s"):format(key == ns.CharKey() and "now" or (next(inv.bags or {}) and inv.t and ns.Age(inv.t) or "not seen yet"),
       inv.bankT and (", bank " .. ns.Age(inv.bankT)) or ", bank not seen yet"))
   end
   f.summary:SetText(("Worth about |cff7fd39c%s|r%s%s"):format(ns.MoneyPlain(math.floor(total)),
