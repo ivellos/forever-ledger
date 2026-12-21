@@ -913,7 +913,7 @@ function ns:BuildWrits(parent)
   -- Orders this character has done (each only once since December 8).
   f.hideDone = T:Check(f, function(self) S().hideDone = self:GetChecked() and true or false; ns:RefreshWrits() end)
   f.hideDone.label:SetText(ns.LocalizeText("Hide done"))
-  f.hideDone:SetPoint("RIGHT", f.addMine, "LEFT", -78, 0)
+  f.hideDone:SetPoint("RIGHT", f.addMine, "LEFT", -math.max(78, f.hideDone.label:GetStringWidth() + 16), 0)
   f.hideDone:HookScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     ns:TooltipAddLine("Hide done", 1, 1, 1)
