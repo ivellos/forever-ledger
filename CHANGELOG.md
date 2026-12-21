@@ -5,15 +5,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-12
+
+### Highlights
+- Δ **Blizzard's December 8 hotfix**: the new, mostly much lower material costs of about 190 recipes in every profit, value and shopping list, and recipes checked with the game, so later hotfixes are picked up without an update.
+- Δ **Starting prices included**: a usual price for every item on each Forever auction house, so tooltips, values and Deals work from your first scan.
+- + **Auction house and vendor profit side by side**: the profession window's Most profit list shows both, the better one in color; click a heading to sort by it.
+- + **Writs you've done**: each order can now be done only once, so the Writs tab hides the ones this character has done and a writ's tooltip says so. The new reputation and coin pouches are in too.
+- ~ **Neutral AH**: the neutral auction house is called Neutral AH and yours is named by faction, so the advice reads right wherever you stand.
+- ✓ **Post tab**: items the game hadn't loaded yet no longer show none listed while many are on sale.
+- ✓ **Shopping lists**: something you buy above a line's price no longer counts as bought for that line.
+
 ### Added
+- An icon in the game's AddOns list (it showed a question mark).
 - Starting prices included: a usual price for every item on each Forever auction house, from Blizzard's own auction data over the two weeks before the release, so tooltips, values and Deals work from your first scan. Used only until your own scans have some; Settings, Global settings, Prices turns them off (GitHub #53).
+- Profession window, Most profit: auction house profit and vendor profit side by side for every recipe, the better one in color. Click a heading to sort by it.
+- Writs: shows which orders this character has already done (each can be done only once since Blizzard's December 8 hotfix): hidden in the list unless you untick **Hide done**, left out of **Add yours to a shopping list**, and marked on the writ's tooltip.
 
 ### Changed
+- Gold making, Deals and tooltips: the neutral auction house is called Neutral AH (you can reach it from Booty Bay, Gadgetzan and Everlook), and your own is named by faction (Alliance AH), so the advice reads right wherever you stand.
+- Recipes: the new, mostly much lower material costs of about 190 recipes from Blizzard's December 8 hotfix (Runecloth Bag no longer needs dyes, for example), in profits, values, writ costs and shopping lists.
+- Recipes: materials are checked with the game after you log in and when you open a profession, so later hotfixes are picked up without an addon update.
+- Writs: the new reputation (175, 225 and 300), levels (Expert 20, Artisan 35) and coin pouches. What pouches paid before the hotfix no longer counts in the average.
 - Profession window: much less work while the auction house is being scanned, when the window opens and after every bag change. Prices on the recipes, the panel and the Most profit list now follow new prices every few seconds while it's open.
 - Full scans: less stutter while one is read and saved. A big scan may take a few seconds longer to finish reading.
 - Buy queue: the Vendor flips list is worked out faster.
 
 ### Fixed
+- Post tab: an item the game hadn't loaded yet showed none listed although many were on sale (Khadgar's Whisker, for example).
+- Recipes: a recipe once recorded kept its old materials for good, even after Blizzard changed them.
+- Shopping lists: something you buy above a line's price no longer counts as bought for that line.
 - Profession window: nothing of ours is placed while another addon has the window open but hidden (Linked Inn's background reading).
 - Profession window: closing the panel in combat no longer leaves the side tabs away from the window.
 - Profession window: two materials made from the same one no longer both count its cheapest listing, so the profit isn't shown too high.

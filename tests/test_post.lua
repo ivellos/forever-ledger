@@ -91,3 +91,38 @@ T.test("Post: Always undercut by (Settings) sets the default rule's undercut, no
   T.eq(p.price, 118)
   ns.db.settings.postUndercut = 0
 end)
+
+-- A player on Discord, December 9: Khadgar's Whisker showed none listed with 1,613 on sale.
+-- The game said "not known yet" for an item it hadn't loaded, so it was looked up as an item.
+T.test("Post: an item the game hasn't loaded is a commodity if it stacks", function()
+  local realAH, realItem = C_AuctionHouse, C_Item
+  local status = 0
+  C_AuctionHouse = { GetItemCommodityStatus = function() return status end }
+  C_Item = { GetItemMaxStackSizeByID = function(id) return id == 22788 and 20 or 1 end }
+  local ok, err = pcall(function()
+    T.eq(ns.PostIsCommodity({}, 22788), true, "stacks to 20: a commodity")
+    T.eq(ns.PostIsCommodity({}, 12345), false, "doesn't stack: its own listing")
+    status = 1
+    T.eq(ns.PostIsCommodity({}, 22788), false, "the game's answer wins when it has one")
+    status = 2
+    T.eq(ns.PostIsCommodity({}, 12345), true)
+  end)
+  C_AuctionHouse, C_Item = realAH, realItem
+  assert(ok, err)
+end)
+
+T.test("Post: what the auction house's reply showed is kept for posting", function()
+  local realAH, realItem, realInfo = C_AuctionHouse, C_Item, ns.GetItemInfo
+  C_AuctionHouse = { GetItemCommodityStatus = function() return 0 end }
+  C_Item, ns.GetItemInfo = nil, function() end
+  local ok, err = pcall(function()
+    T.eq(ns.PostIsCommodity({}, 990777), false, "nothing known: its own listing")
+    ns._postSeenCommodity[990777] = true   -- (a by-the-unit reply came for it)
+    T.eq(ns.PostIsCommodity({}, 990777), true)
+    C_AuctionHouse.GetItemCommodityStatus = function() return 1 end
+    T.eq(ns.PostIsCommodity({}, 990777), false, "the game's own answer still comes first")
+  end)
+  C_AuctionHouse, C_Item, ns.GetItemInfo = realAH, realItem, realInfo
+  ns._postSeenCommodity[990777] = nil
+  assert(ok, err)
+end)

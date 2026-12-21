@@ -26,20 +26,20 @@ local KINDS = {
   { key = "flip", label = "Vendor flips", tag = "Vendor flip" },
   { key = "deal", label = "Deals", tag = "Deal" },
   { key = "disenchant", label = "Disenchant", tag = "Disenchant" },
-  { key = "bootybay", label = "Booty Bay", tag = "Booty Bay" },
+  { key = "bootybay", label = "Neutral AH", tag = "Neutral AH" },
 }
 local KIND_TAG = {}
 for _, k in ipairs(KINDS) do KIND_TAG[k.key] = k.tag end
 
 local KIND_TIP = {
-  all = "Every kind below together, except Booty Bay, which needs a trip there: pick it on its own.",
+  all = "Every kind below together, except Neutral AH, which needs a trip there: pick it on its own.",
   craftVendor = "Crafts a vendor pays more for than their materials cost.",
   craftAH = "Crafts that sell on the auction house for more than their materials cost, after the cut.",
   convert = "Turning one thing into another (essences, transmutes) that's worth more.",
   flip = "Listed for less than a vendor pays: buy, then sell to a vendor. Live watch at the auction house buys these for you.",
   deal = "Listed well below their usual price: buy and resell. A bet on the price coming back, so hover one for how sure it is.",
   disenchant = "Gear worth more as enchanting materials than it costs.",
-  bootybay = "The same item cheaper at one auction house than it sells for at the other, after each one's cut (15% at Booty Bay). Needs a scan at Booty Bay.",
+  bootybay = "The same item cheaper at one auction house than it sells for at the other, after each one's cut (15% at the neutral one). Needs a scan at a neutral auction house (Booty Bay, Gadgetzan, Everlook).",
 }
 
 local DEAL_AGE = 3600          -- deals from prices of the last hour, as the Deals tab
@@ -207,7 +207,7 @@ local function neutralRows(out)
         and c.listedHere >= NEUTRAL_LISTED then
         out[#out + 1] = { key = "bb:in:" .. id, kind = "bootybay", c = c, dir = "in", id = id, name = ns.ItemName(id),
           who = "anyone", cost = c.there, brings = c.netHere, profit = c.buyProfit, count = c.listedThere,
-          tag = "Buy at BB" }
+          tag = "Buy at neutral" }
       end
       -- Buy here, sell at Booty Bay.
       local gain = c.netThere - c.here
@@ -215,7 +215,7 @@ local function neutralRows(out)
         and c.listedThere >= NEUTRAL_LISTED then
         out[#out + 1] = { key = "bb:out:" .. id, kind = "bootybay", c = c, dir = "out", id = id, name = ns.ItemName(id),
           who = "anyone", cost = c.here, brings = c.netThere, profit = gain, count = c.listedHere,
-          tag = "Sell at BB" }
+          tag = "Sell at neutral" }
       end
     end
   end
@@ -243,7 +243,7 @@ function ns:GoldIdeas()
   for _, d in ipairs(ns:FindDeals(DEAL_AGE)) do
     if d.kind == "usual" and ns:DealShown(d) then rows[#rows + 1] = dealRow(d) end
   end
-  part("Booty Bay")
+  part("Neutral AH")
   neutralRows(rows)
   part(nil)
   return rows, noPrice or 0
@@ -444,9 +444,10 @@ local function rowTip(self)
     end
   elseif r.kind == "bootybay" then
     local c = r.c
-    ns:TooltipAddLine(r.dir == "in" and "Buy at Booty Bay, sell here" or "Buy here, sell at Booty Bay", 1, 0.82, 0)
-    ns:TooltipAddDoubleLine("Booty Bay, cheapest", ("%s (%d listed)"):format(money(c.there), c.listedThere), 0.8, 0.8, 0.8, 1, 1, 1)
-    ns:TooltipAddDoubleLine("Here, cheapest", ("%s (%d listed)"):format(money(c.here), c.listedHere), 0.8, 0.8, 0.8, 1, 1, 1)
+    local mine = ns.FactionAHName()
+    ns:TooltipAddLine((r.dir == "in" and ns.LocalizeText("Buy at the neutral AH, sell at the %s") or ns.LocalizeText("Buy at the %s, sell at the neutral AH")):format(mine), 1, 0.82, 0)
+    ns:TooltipAddDoubleLine("Neutral AH, cheapest", ("%s (%d listed)"):format(money(c.there), c.listedThere), 0.8, 0.8, 0.8, 1, 1, 1)
+    ns:TooltipAddDoubleLine(ns.LocalizeText("%s, cheapest"):format(mine), ("%s (%d listed)"):format(money(c.here), c.listedHere), 0.8, 0.8, 0.8, 1, 1, 1)
     ns:TooltipAddDoubleLine("Brings where you sell, after the cut", money(r.brings), 0.8, 0.8, 0.8, 1, 1, 1)
     ns:TooltipAddLine("Each auction house's cut and one unsold listing's deposit are counted. Its prices are from your last scan there (" .. ns.Age(c.t) .. ").", 0.6, 0.6, 0.6, true)
   else
@@ -723,13 +724,13 @@ local function panelSpec(r)
   elseif r.kind == "bootybay" then
     local c = r.c
     spec[#spec + 1] = { style = "big", left = profitText(r.profit, "each") }
-    spec[#spec + 1] = { style = "note", left = r.dir == "in" and "Buy it at Booty Bay, sell it here."
-      or "Buy it here, sell it at Booty Bay." }
-    spec[#spec + 1] = { style = "pair", left = ("Booty Bay, %d listed"):format(c.listedThere), right = ns.Money(c.there) }
-    spec[#spec + 1] = { style = "pair", left = ("Here, %d listed"):format(c.listedHere), right = ns.Money(c.here) }
+    local mine = ns.FactionAHName()
+    spec[#spec + 1] = { style = "note", left = (r.dir == "in" and ns.LocalizeText("Buy it at the neutral AH, sell it at the %s.")
+      or ns.LocalizeText("Buy it at the %s, sell it at the neutral AH.")):format(mine) }
+    spec[#spec + 1] = { style = "pair", left = ("Neutral AH, %d listed"):format(c.listedThere), right = ns.Money(c.there) }
+    spec[#spec + 1] = { style = "pair", left = ns.LocalizeText("%s, %d listed"):format(mine, c.listedHere), right = ns.Money(c.here) }
     spec[#spec + 1] = { style = "pair", left = "Brings, after the cut", right = ns.Money(r.brings) }
-    spec[#spec + 1] = { style = "note", left = "Booty Bay takes 15%. Its prices are from your scan there " .. ns.Age(c.t)
-      .. ": scan again when you get there." }
+    spec[#spec + 1] = { style = "note", left = ns.LocalizeText("The neutral AH (Booty Bay, Gadgetzan, Everlook) takes 15%%. Its prices are from your scan there %s: scan again when you get there."):format(ns.LocalizeText(ns.Age(c.t))) }
   elseif r.kind == "flip" then
     local s = r.s
     spec[#spec + 1] = { style = "big", left = profitText(r.profit, "each") }

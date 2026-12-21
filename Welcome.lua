@@ -12,7 +12,7 @@ local STEPS = {
   { "Learn your recipes", "Open each profession window once on every character. Forever Ledger reads your recipes from it." },
   { "Price everything", "At the auction house, click Full scan. It reads every listing in a few seconds; the game allows one about every 15 minutes. Prices and flips work from the first scan; deals and sell speed get sharper as a few days of scans build up." },
   { "Buy vendor flips", "At the auction house, click the Buy tab along the bottom of its window: it lists things selling for less than a vendor pays, with Live watch to keep scanning while you're there. Click Buy to buy the next one, or scroll down over its top strip." },
-  { "Find gold", "The Gold making tab lists every way to make gold we find: crafts that sell, vendor flips, deals well below the usual price, disenchanting and Booty Bay. Click one for how it adds up.", "Open Gold making", "gold" },
+  { "Find gold", "The Gold making tab lists every way to make gold we find: crafts that sell, vendor flips, deals well below the usual price, disenchanting and the neutral auction house. Click one for how it adds up.", "Open Gold making", "gold" },
   { "Plan your shopping", "Shopping lists hold what you want to buy and the most you'd pay. Plan anywhere; they show beside the auction house when you get there.", "Open shopping lists", "lists" },
 }
 
@@ -173,9 +173,15 @@ end
 -- { ..., fix = true } a fix (a wrench). The small ones share one card.
 ---------------------------------------------------------------------------
 ns.WHATS_NEW = {
-  version = "0.32.1",
+  version = "0.33.0",
   lines = {
-    { "Vendor prices after a hotfix: when Blizzard changes what vendors pay while you play, Forever Ledger now notices without a reload, and the Buy queue checks the price again right before it buys a vendor flip.", fix = true },
+    { "Blizzard's December 8 hotfix: the new, mostly much lower material costs of about 190 recipes in every profit, value and shopping list, and recipes checked with the game, so later hotfixes are picked up without an update.", major = true },
+    { "Starting prices included: a usual price for every item on each Forever auction house, so tooltips, values and Deals work from your first scan.", major = true },
+    { "Auction house and vendor profit side by side: the profession window's Most profit list shows both, the better one in color; click a heading to sort by it." },
+    { "Writs you've done: each order can now be done only once, so the Writs tab hides the ones this character has done and a writ's tooltip says so. The new reputation and coin pouches are in too." },
+    { "Neutral AH: the neutral auction house is called Neutral AH and yours is named by faction, so the advice reads right wherever you stand.", change = true },
+    { "Post tab: items the game hadn't loaded yet no longer show none listed while many are on sale.", fix = true },
+    { "Shopping lists: something you buy above a line's price no longer counts as bought for that line.", fix = true },
   },
 }
 

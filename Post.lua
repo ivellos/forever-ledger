@@ -155,6 +155,34 @@ end
 local orderOf = {}
 for i, g in ipairs(ns.BUILTIN_GROUPS or {}) do orderOf[g.id] = i end
 
+-- Whether the auction house sells it by the unit (a commodity) or as its own listing. The
+-- game says (C_AuctionHouse.GetItemCommodityStatus: 1 item, 2 commodity), but it can say
+-- "not known yet" (0) for an item it hasn't loaded: then anything that stacks is a commodity.
+-- (A player on Discord, December 9: Khadgar's Whisker showed none listed, with 1,613 on sale;
+-- it was looked up as an item, so the commodity reply was never read.)
+-- What the auction house's replies showed this session (true: by the unit), for when the game
+-- still can't say at posting time (Codex review, December 12: the reply proved a commodity,
+-- then Post sent it as an item since the item still wasn't loaded).
+local seenCommodity = {}
+local function isCommodity(loc, id)
+  local A = C_AuctionHouse
+  if A and A.GetItemCommodityStatus and loc then
+    local ok, st = pcall(A.GetItemCommodityStatus, loc)
+    if ok and st == 2 then return true end
+    if ok and st == 1 then return false end
+  end
+  if seenCommodity[id] ~= nil then return seenCommodity[id] end
+  local stack
+  if C_Item and C_Item.GetItemMaxStackSizeByID then
+    local ok, n = pcall(C_Item.GetItemMaxStackSizeByID, id)
+    if ok then stack = n end
+  end
+  if not stack and ns.GetItemInfo then stack = select(8, ns.GetItemInfo(id)) end
+  return (tonumber(stack) or 1) > 1
+end
+ns.PostIsCommodity = isCommodity   -- (tests)
+ns._postSeenCommodity = seenCommodity   -- (tests)
+
 local function readBags()
   local byId, list = {}, {}
   local CC = C_Container
@@ -167,9 +195,8 @@ local function readBags()
         local id = info.itemID
         local gear = ns.IsGearItem and ns:IsGearItem(id) or false
         local commodity = false
-        if not gear and AH and AH.GetItemCommodityStatus and ItemLocation and ItemLocation.CreateFromBagAndSlot then
-          local ok, st = pcall(AH.GetItemCommodityStatus, ItemLocation:CreateFromBagAndSlot(bag, slot))
-          commodity = ok and st == 2
+        if not gear and ItemLocation and ItemLocation.CreateFromBagAndSlot then
+          commodity = isCommodity(ItemLocation:CreateFromBagAndSlot(bag, slot), id)
         end
         if not commodity then
           list[#list + 1] = { id = id, count = gear and 1 or (info.stackCount or 1), link = info.hyperlink,
@@ -395,7 +422,7 @@ local function lookUp(e, force)
     if ok and type(ik) == "table" then itemKey = ik end
   end
   itemKey = itemKey or AH.MakeItemKey(e.id)
-  local commodity = loc and AH.GetItemCommodityStatus and AH.GetItemCommodityStatus(loc) == 2 or false
+  local commodity = isCommodity(loc, e.id)
   askTok = askTok + 1
   local tok = askTok
   asking = { key = k, id = e.id, itemKey = itemKey, commodity = commodity, at = GetTime(), tok = tok,
@@ -415,14 +442,20 @@ local function lookUp(e, force)
   if refresh then refresh() end
 end
 
+-- (A commodity's reply even when it was asked for as an item: the game knows better.)
 ns:On("COMMODITY_SEARCH_RESULTS_UPDATED", function(itemID)
-  if asking and asking.commodity and asking.id == itemID then readLive(false) end
+  if asking and asking.id == itemID then
+    asking.commodity = true
+    seenCommodity[itemID] = true
+    readLive(false)
+  end
 end)
 ns:On("ITEM_SEARCH_RESULTS_UPDATED", function(itemKey)
   if asking and not asking.commodity and itemKey and itemKey.itemID == asking.id then
     -- Gear: only the version asked for (its stats), when the reply says which.
     local want = asking.itemKey and asking.itemKey.itemSuffix or 0
     if (itemKey.itemSuffix or 0) ~= want then return end
+    seenCommodity[asking.id] = false
     asking.replyKey = itemKey
     readLive(false)
   end
@@ -499,7 +532,7 @@ local function postCurrent()
   local loc = locationOf(e)
   if not loc then say("Couldn't find it in your bags any more."); ns:RefreshPost(); return end
   local dur = HOURS_TO_INDEX[e.hours] or 3
-  local commodity = AH.GetItemCommodityStatus and AH.GetItemCommodityStatus(loc) == 2
+  local commodity = isCommodity(loc, e.id)
   local fn, confirmFn, args
   if commodity then
     fn, confirmFn, args = AH.PostCommodity, AH.ConfirmPostCommodity, { loc, dur, e.qty, e.price }
