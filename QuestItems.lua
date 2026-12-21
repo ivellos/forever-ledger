@@ -236,12 +236,15 @@ local function noteTitle(title)
 end
 
 local loading = {}   -- [questID] = true while its name loads
-local function titleOf(questID)
+-- loaded: the game has answered for this quest. A quest with no name can answer at once,
+-- inside RequestLoadQuestByID, so asking again from that answer never ends (C stack
+-- overflow on a level 51 character, December 4).
+local function titleOf(questID, loaded)
   local get = C_QuestLog and C_QuestLog.GetTitleForQuestID
   local ok, title = pcall(get or error, questID)
   title = ok and ns.Readable(title)
   if title and title ~= "" then return title end
-  if C_QuestLog and C_QuestLog.RequestLoadQuestByID then
+  if not loaded and C_QuestLog and C_QuestLog.RequestLoadQuestByID then
     loading[questID] = true
     pcall(C_QuestLog.RequestLoadQuestByID, questID)
   end
@@ -250,7 +253,7 @@ end
 ns:On("QUEST_DATA_LOAD_RESULT", function(questID, success)
   if not (questID and loading[questID]) then return end
   loading[questID] = nil
-  if success then noteTitle(titleOf(questID)) end
+  if success then noteTitle(titleOf(questID, true)) end
 end)
 
 -- Once a session, a little at a time: every completed quest's name.

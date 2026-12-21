@@ -197,3 +197,18 @@ T.test("Tooltip: wider details pad the short rows again", function()
   T.ok(#after >= #before, "padded for the wider column (or the same where widths can't be measured)")
   for i = 1, #tt.lines do _G["FLTestTipTextRight" .. i] = nil end
 end)
+
+T.test("Quest items: a quest with no name doesn't ask to load again from inside the game's answer", function()
+  local saved, asked = C_QuestLog, 0
+  _G.C_QuestLog = {
+    GetTitleForQuestID = function() return "" end,
+    RequestLoadQuestByID = function(id)
+      asked = asked + 1
+      if asked < 20 then T.fire("QUEST_DATA_LOAD_RESULT", id, true) end
+    end,
+  }
+  local ok, err = pcall(T.fire, "QUEST_TURNED_IN", 777001)
+  _G.C_QuestLog = saved
+  if not ok then error(err, 0) end
+  T.eq(asked, 1, "requests")
+end)
