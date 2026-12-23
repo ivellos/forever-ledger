@@ -471,22 +471,22 @@ function ns:RefreshDeals()
   f.sf.UpdateScrollBar()
 
   if neutral then
-    local parts = { ("%d %s"):format(#list, #list == 1 and "item" or "items") }
-    if hidden > 0 then parts[#parts + 1] = ("%d hidden (under %d listed)"):format(hidden, NEUTRAL_LISTED) end
-    if filtered > 0 then parts[#parts + 1] = ("%d filtered out"):format(filtered) end
-    if newest then parts[#parts + 1] = "Neutral AH prices from " .. ns.Age(newest) end
-    if #list > MAX_ROWS then parts[#parts + 1] = ("showing the first %d"):format(MAX_ROWS) end
-    f.summary:SetText(table.concat(parts, ", ") .. ". Kept apart from your prices; tooltips can show it (Settings, Tooltips).")
+    local parts = { ns.LocalizeFormatted(#list == 1 and "%d item" or "%d items", #list) }
+    if hidden > 0 then parts[#parts + 1] = ns.LocalizeText("%d hidden (under %d listed)"):format(hidden, NEUTRAL_LISTED) end
+    if filtered > 0 then parts[#parts + 1] = ns.LocalizeText("%d filtered out"):format(filtered) end
+    if newest then parts[#parts + 1] = ns.LocalizeText("Neutral AH prices from %s"):format(ns.LocalizeText(ns.Age(newest))) end
+    if #list > MAX_ROWS then parts[#parts + 1] = ns.LocalizeText("showing the first %d"):format(MAX_ROWS) end
+    f.summary:SetText(table.concat(parts, ", ") .. ns.LocalizeText(". Kept apart from your prices; tooltips can show it (Settings, Tooltips)."))
     return
   end
-  local parts = { ("%d %s"):format(#list, #list == 1 and "deal" or "deals") }
+  local parts = { ns.LocalizeFormatted(#list == 1 and "%d deal" or "%d deals", #list) }
   if hidden > 0 then
-    parts[#parts + 1] = ("%d hidden (thin data, prices that dropped, or under %s profit)"):format(hidden, ns.Money(set.dealUsualMin or 0))
+    parts[#parts + 1] = ns.LocalizeText("%d hidden (thin data, prices that dropped, or under %s profit)"):format(hidden, ns.Money(set.dealUsualMin or 0))
   end
-  if filtered > 0 then parts[#parts + 1] = ("%d filtered out"):format(filtered) end
-  if newest then parts[#parts + 1] = "prices from " .. date("%H:%M", newest) end
-  if #list > MAX_ROWS then parts[#parts + 1] = ("showing the first %d"):format(MAX_ROWS) end
-  f.summary:SetText(table.concat(parts, ", ") .. ". Rules in Settings, Global settings, Flips and deals.")
+  if filtered > 0 then parts[#parts + 1] = ns.LocalizeText("%d filtered out"):format(filtered) end
+  if newest then parts[#parts + 1] = ns.LocalizeText("prices from %s"):format(date("%H:%M", newest)) end
+  if #list > MAX_ROWS then parts[#parts + 1] = ns.LocalizeText("showing the first %d"):format(MAX_ROWS) end
+  f.summary:SetText(table.concat(parts, ", ") .. ns.LocalizeText(". Rules in Settings, Global settings, Flips and deals."))
 end
 
 ns.RefreshDeals = ns.Timed("Deals tab", ns.RefreshDeals)

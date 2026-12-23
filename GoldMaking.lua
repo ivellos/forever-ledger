@@ -730,8 +730,7 @@ local function panelSpec(r)
     spec[#spec + 1] = { style = "pair", left = ("Neutral AH, %d listed"):format(c.listedThere), right = ns.Money(c.there) }
     spec[#spec + 1] = { style = "pair", left = ns.LocalizeText("%s, %d listed"):format(mine, c.listedHere), right = ns.Money(c.here) }
     spec[#spec + 1] = { style = "pair", left = "Brings, after the cut", right = ns.Money(r.brings) }
-    spec[#spec + 1] = { style = "note", left = "The neutral AH (Booty Bay, Gadgetzan, Everlook) takes 15%. Its prices are from your scan there " .. ns.Age(c.t)
-      .. ": scan again when you get there." }
+    spec[#spec + 1] = { style = "note", left = ns.LocalizeText("The neutral AH (Booty Bay, Gadgetzan, Everlook) takes 15%%. Its prices are from your scan there %s: scan again when you get there."):format(ns.LocalizeText(ns.Age(c.t))) }
   elseif r.kind == "flip" then
     local s = r.s
     spec[#spec + 1] = { style = "big", left = profitText(r.profit, "each") }

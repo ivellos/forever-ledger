@@ -486,8 +486,8 @@ function ns:RefreshCharacters()
       for _, k in ipairs(mine) do total = total + (goldOf(k) or 0) end
       b.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
       b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-      b.name:SetText(T:AccentCode() .. "All characters|r")
-      b.sub:SetText(("%d %s"):format(#mine, #mine == 1 and "character" or "characters"))
+      b.name:SetText(T:AccentCode() .. ns.LocalizeText("All characters") .. "|r")
+      b.sub:SetText(ns.LocalizeFormatted(#mine == 1 and "%d character" or "%d characters", #mine))
       b.gold:SetText(ns.MoneyPlain(total))
     else
       local c = ns.db.chars[e.key]
@@ -517,13 +517,13 @@ function ns:RefreshCharacters()
   for _, fs in ipairs(profCells) do fs:Hide() end
   f.profCard:Hide()
   if key == "all" then
-    f.title:SetText(T:AccentCode() .. "All characters|r " .. dim(groupLabel(state.group)))
+    f.title:SetText(T:AccentCode() .. ns.LocalizeText("All characters") .. "|r " .. dim(groupLabel(state.group)))
     f.profs:SetText("What everyone has, added up; hover an item for who has it.")
     f.profs:Show()
   else
     local c = ns.db.chars[key]
-    f.title:SetText(("%s  %s"):format(className(c), dim(("level %s %s %s%s"):format(c.level or "?", classWord(c), c.faction or "",
-      c.via and (", from your sync partner " .. c.via) or ""))))
+    f.title:SetText(("%s  %s"):format(className(c), dim(ns.LocalizeText("level %s %s %s%s"):format(c.level or "?", classWord(c), ns.LocalizeText(c.faction or ""),
+      c.via and (ns.LocalizeText(", from your sync partner ") .. c.via) or ""))))
     local names = {}
     for p in pairs(c.profs or {}) do names[#names + 1] = p end
     table.sort(names, function(a, b)
@@ -535,14 +535,14 @@ function ns:RefreshCharacters()
       local fs = profCells[i]
       if not fs then break end
       local info = c.profs[p]
-      local saved = (info.recipeCount or 0) > 0 and dim(("  %d recipes"):format(info.recipeCount))
-        or "  |cffee8597open to save recipes|r"
+      local saved = (info.recipeCount or 0) > 0 and dim(ns.LocalizeFormatted("  %d recipes", info.recipeCount))
+        or ns.LocalizeText("  |cffee8597open to save recipes|r")
       -- The rank coin, as on the Recipes tabs: gold Artisan, silver Expert, copper Journeyman.
       local max = info.max or 0
       local coin = (max >= 300 and "MoneyFrame\\UI-GoldIcon") or (max >= 225 and "MoneyFrame\\UI-SilverIcon")
         or (max >= 150 and "MoneyFrame\\UI-CopperIcon") or "COMMON\\Indicator-Gray"   -- (grey dot: Apprentice)
       fs:SetText(("|TInterface\\" .. coin .. ":11:11:0:0|t ")
-        .. ("%s %s/%s%s"):format(p, info.rank or "?", info.max or "?", saved))
+        .. ("%s %s/%s%s"):format(ns.LocalizeText(p), info.rank or "?", info.max or "?", saved))
       fs:ClearAllPoints()
       fs:SetPoint("TOPLEFT", f.profCard, "TOPLEFT", 10 + ((i - 1) % 3) * cellW, -5 - math.floor((i - 1) / 3) * 15)
       fs:SetWidth(cellW - 8)

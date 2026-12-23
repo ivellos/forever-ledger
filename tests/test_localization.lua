@@ -631,3 +631,46 @@ T.test("Localization: shopping list, saved filter and group dialogs are shown tr
   StaticPopupDialogs, StaticPopup_Show = realDialogs, realShow
   if not ok then error(err, 0) end
 end)
+
+T.test("Localization: screenshot labels, colored groups and purchase prices", function()
+  local ns = locale()
+  T.eq(ns.LocalizeText("Trading profit %s"):format(ns.LocalizeText("today")), "交易利润 今日")
+  T.eq(ns.LocalizeText("Ore, bars and stone"), "矿石、金属锭与石料")
+  T.eq(ns.LocalizeText("Any group"), "全部分组")
+  T.eq(ns.LocalizeText("By item"), "按物品")
+  T.eq(ns.LocalizeFormatted("%d character", 1), "1 个角色")
+  T.eq(ns.LocalizeText("Leatherworking"), "制皮")
+  T.eq(ns.LocalizeText("Horde"), "部落")
+  local coin = "|TInterface\\MoneyFrame\\UI-SilverIcon:12|t"
+  local line = ns.LocalizeText("Buy %d for %s. %d listed at or under %s at the last look%s.%s"):format(30, coin, 30, coin, " (1分钟前)", "")
+  T.ok(line:find("购买 30 件", 1, true) and line:find(coin, 1, true) and not line:find("listed", 1, true))
+  T.eq(ns.LocalizeText("The auction house is checked again when you buy, so the count can change."), "购买时会再次查询拍卖行，数量可能变化。")
+end)
+
+T.test("Localization: each help topic has a complete Chinese entry", function()
+  local ns = locale()
+  ns.On = function() end
+  local old = StaticPopupDialogs
+  StaticPopupDialogs = {}
+  assert(loadfile("Help.lua"))("ForeverLedger", ns)
+  StaticPopupDialogs = old
+  for _, section in ipairs(ns.HELP) do
+    T.ok(ns.GetLocaleData().strings[section[1]], "missing section: " .. section[1])
+    for _, entry in ipairs(section[2]) do
+      if entry[1] and entry[1]:sub(1, 1) ~= "/" and entry[1] ~= "Discord" then
+        T.ok(ns.LocalizeText(entry[1]) ~= entry[1], "missing title: " .. entry[1])
+      end
+      if entry[2] then T.ok(ns.GetLocaleData().strings[entry[2]] ~= nil, "missing help: " .. entry[1]) end
+    end
+  end
+end)
+
+T.test("Localization: neutral prices and one-time writs keep counts and colors", function()
+  local ns = locale()
+  T.eq(ns.LocalizeFormatted("Neutral AH prices from %s", ns.LocalizeText("5m ago")), "中立拍卖行价格采集于5分钟前")
+  T.eq(ns.LocalizeText("Used by 2 groups: A, B. A change here reaches all of them."), "有 2 个分组在使用此规则：A，B。修改会影响所有这些分组。")
+  local sealed = ns.LocalizeFormatted("%d Sealed %s's Writ", 2, ns.LocalizeText("Expert"))
+  local note = "|cff00ff00" .. ns.LocalizeFormatted("Still sealed in your bags: %s: open them to see their orders.", sealed) .. "|r"
+  T.eq(ns.LocalizeFormatted("%d orders, %d with a price, %d of %d done.   %s", 7, 4, 3, 150, note),
+    "7 份订单，4 份有价格，已完成 3/150。   |cff00ff00背包中尚未拆封的订单：2 份密封的高级订单。打开后可查看详情。|r")
+end)

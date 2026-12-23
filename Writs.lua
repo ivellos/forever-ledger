@@ -1116,7 +1116,7 @@ function ns:RefreshWrits()
     r.icon:SetPoint("LEFT", r, "LEFT", lay.name.x, 0)
     local e = x.e
     local values = {
-      name = (e.qty > 1 and (e.qty .. " x ") or "") .. x.name .. (x.have and (T:AccentCode() .. "  yours|r") or "") .. (x.done and dim("  done") or ""),
+      name = (e.qty > 1 and (e.qty .. " x ") or "") .. x.name .. (x.have and (T:AccentCode() .. ns.LocalizeText("  yours") .. "|r") or "") .. (x.done and dim(ns.LocalizeText("  done")) or ""),
       prof = e.prof,
       rep = tostring(ns.WritRep(e)),
       where = e.who or dim(e.zone and "not confirmed" or "not known yet"),
@@ -1141,10 +1141,18 @@ function ns:RefreshWrits()
   f.sf.UpdateScrollBar()
   local opened = {}
   for _, k in ipairs({ "J", "E", "A" }) do
-    if sealed[k] then opened[#opened + 1] = ("%d Sealed %s's Writ"):format(sealed[k], TIERS[k].label) end
+    if sealed[k] then opened[#opened + 1] = ns.LocalizeFormatted("%d Sealed %s's Writ", sealed[k], ns.LocalizeText(TIERS[k].label)) end
   end
-  f.summary:SetText(("%d orders, %d with a price, %d of %d done.   %s"):format(#list, priced, allDone, #WRITS,
-    #opened > 0 and (T:AccentCode() .. "Still sealed in your bags: " .. table.concat(opened, ", ") .. ": open them to see their orders.|r") or dim((costRun and not costRun.stopped) and "Working out the costs..." or priced < #list and "Orders without a price: nothing listed at your last full scan, and no materials priced." or "Hover an order for the cheapest way to get it.")))
+  local note
+  if #opened > 0 then
+    note = T:AccentCode() .. ns.LocalizeText("Still sealed in your bags: %s: open them to see their orders."):format(table.concat(opened, ", ")) .. "|r"
+  else
+    local hint = (costRun and not costRun.stopped) and "Working out the costs..."
+      or priced < #list and "Orders without a price: nothing listed at your last full scan, and no materials priced."
+      or "Hover an order for the cheapest way to get it."
+    note = dim(ns.LocalizeText(hint))
+  end
+  f.summary:SetText(ns.LocalizeFormatted("%d orders, %d with a price, %d of %d done.   %s", #list, priced, allDone, #WRITS, note))
   if #list == 0 and hidden > 0 and #opened == 0 then
     f.summary:SetText(dim("This character has done all of these orders (each only once). Untick Hide done to see them."))
   elseif s.tier == "mine" and #list == 0 and #opened == 0 then
