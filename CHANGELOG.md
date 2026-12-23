@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-23
+
+### Highlights
+- ~ **Fresh starting prices**: many prices have moved since the last version, so the usual prices that come with Forever Ledger are updated to December 23, now from a full two weeks on every auction house.
+
+### Changed
+- Starting prices: rebuilt from Blizzard's auction data up to December 23, with a full two weeks for all 24 auction houses (most had about a week in 0.33.0). Your own scans still come first.
+
 ## [0.33.0] - 2026-12-12
 
 ### Highlights
